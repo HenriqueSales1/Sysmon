@@ -1,6 +1,6 @@
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.2"
 #endif
 
 [Setup]
@@ -11,6 +11,7 @@ AppPublisher=Henrique Sabino Sales
 DefaultDirName={autopf}\Sysmon
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+AppMutex=Local\Sysmon.Tray.SingleInstance,Local\Sysmon.Window.InUse
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -31,12 +32,14 @@ Name: "desktopicon"; Description: "Criar um atalho na Área de Trabalho"; Flags:
 
 [Files]
 Source: "..\target\release\sysmon.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\sysmon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\icons\LICENSE-Lucide.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\fonts\*-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Sysmon"; Filename: "{app}\sysmon.exe"; Parameters: "--window"
-Name: "{autodesktop}\Sysmon"; Filename: "{app}\sysmon.exe"; Parameters: "--window"; Tasks: desktopicon
+Name: "{autoprograms}\Sysmon"; Filename: "{app}\sysmon.exe"; Parameters: "--window"; IconFilename: "{app}\sysmon.ico"
+Name: "{autodesktop}\Sysmon"; Filename: "{app}\sysmon.exe"; Parameters: "--window"; IconFilename: "{app}\sysmon.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Sysmon"; ValueData: """{app}\sysmon.exe"""; Flags: uninsdeletevalue; Tasks: autostart
@@ -45,13 +48,5 @@ Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\sysmon.exe"; Description: "Iniciar o Sysmon agora"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM sysmon.exe"; Flags: runhidden; RunOnceId: "KillSysmon"
-
-[Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  rc: Integer;
-begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM sysmon.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
-  Result := '';
-end;
+; Replace the legacy entry with the same RunOnceId in existing installations.
+Filename: "{sys}\cmd.exe"; Parameters: "/D /C exit 0"; Flags: runhidden; RunOnceId: "KillSysmon"

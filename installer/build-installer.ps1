@@ -11,7 +11,7 @@ if (-not $Version) {
 }
 
 Write-Host "==> Compilando sysmon.exe (release)..."
-cargo build --release
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw 'cargo build falhou' }
 
 $iscc = @(

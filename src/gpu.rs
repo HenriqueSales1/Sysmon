@@ -359,7 +359,13 @@ pub struct GpuMonitor {
 
 impl GpuMonitor {
     pub fn new() -> Self {
-        let nvml = Nvml::init().ok();
+        let nvml = crate::sysutil::system_path("nvml.dll")
+            .ok()
+            .and_then(|path| Nvml::builder().lib_path(path.as_os_str()).init().ok())
+            .or_else(|| {
+                let path = crate::sysutil::program_files().ok()?.join(r"NVIDIA Corporation\NVSMI\nvml.dll");
+                Nvml::builder().lib_path(path.as_os_str()).init().ok()
+            });
         Self {
             adapters: adapters(nvml.as_ref()),
             nvml,

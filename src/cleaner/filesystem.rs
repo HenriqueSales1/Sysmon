@@ -1,5 +1,6 @@
      use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Component, Path};
 use std::time::{Duration, SystemTime};
 
@@ -30,20 +31,21 @@ pub struct Stats {
          pub skipped: u64,
 }
 
-#[cfg(windows)]
 fn is_reparse(md: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-#[cfg(not(windows))]
-fn is_reparse(md: &fs::Metadata) -> bool {
-    md.file_type().is_symlink()
-}
-
  pub fn is_safe_root(path: &Path) -> bool {
     path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+                    | std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..))
+        )
+        && !path.components().any(|c| c == Component::ParentDir)
         && path
             .components()
             .filter(|c| matches!(c, Component::Normal(_)))
@@ -65,23 +67,41 @@ fn too_recent(md: &fs::Metadata, min_age: Option<Duration>) -> bool {
     }
 }
 
-fn remove_file_robust(path: &Path) -> bool {
-    match fs::remove_file(path) {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            if let Ok(md) = fs::metadata(path) {
-                let mut perm = md.permissions();
-                #[allow(clippy::permissions_set_readonly_false)]
-                perm.set_readonly(false);
-                let _ = fs::set_permissions(path, perm);
-            }
-            fs::remove_file(path).is_ok()
-        }
-        Err(_) => false,
+fn open_directory(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    };
+
+    let handle = File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = handle.metadata()?;
+    if !metadata.is_dir() || is_reparse(&metadata) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
+    Ok(handle)
+}
+
+pub(super) fn lock_directory_path(path: &Path) -> io::Result<Vec<File>> {
+    if !is_safe_root(path) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let ancestors: Vec<_> = path.ancestors().take_while(|p| p.has_root()).collect();
+    ancestors.into_iter().rev().map(open_directory).collect()
 }
 
  pub fn sweep(dir: &Path, filter: &Filter, min_age: Option<Duration>, delete: bool, st: &mut Stats) {
+    let _parents = match lock_directory_path(dir) {
+        Ok(parents) => parents,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            st.skipped += 1;
+            return;
+        }
+    };
     sweep_inner(dir, filter, min_age, delete, st, 0);
 }
 
@@ -96,7 +116,10 @@ fn sweep_inner(
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(rd) = fs::read_dir(dir) else { return };
+    let Ok(rd) = fs::read_dir(dir) else {
+        st.skipped += 1;
+        return;
+    };
     for entry in rd.flatten() {
         let path = entry.path();
         let Ok(md) = fs::symlink_metadata(&path) else { continue };
@@ -104,16 +127,21 @@ fn sweep_inner(
             continue;
         }
         if md.is_dir() {
-            sweep_inner(&path, filter, min_age, delete, st, depth + 1);
-            if delete && matches!(filter, Filter::All) {
-                let _ = fs::remove_dir(&path);
+            if let Ok(guard) = open_directory(&path) {
+                sweep_inner(&path, filter, min_age, delete, st, depth + 1);
+                drop(guard);
+                if delete && matches!(filter, Filter::All) {
+                    let _ = fs::remove_dir(&path);
+                }
+            } else {
+                st.skipped += 1;
             }
         } else if md.is_file() {
             if !filter.matches(&entry.file_name()) || too_recent(&md, min_age) {
                 continue;
             }
             let size = md.len();
-            if !delete || remove_file_robust(&path) {
+            if !delete || (!md.permissions().readonly() && fs::remove_file(&path).is_ok()) {
                 st.bytes += size;
                 st.files += 1;
             } else {
@@ -134,27 +162,50 @@ pub struct DirInfo {
 
  pub fn dir_info(dir: &Path, max_files: u64) -> DirInfo {
     let mut info = DirInfo::default();
-    dir_info_inner(dir, max_files, &mut info, 0);
+    if let Ok(_parents) = lock_directory_path(dir) {
+        dir_info_inner(dir, max_files, &mut info, 0);
+    } else {
+        info.truncated = true;
+    }
     info
 }
 
 fn dir_info_inner(dir: &Path, max_files: u64, info: &mut DirInfo, depth: usize) {
-    if depth > MAX_DEPTH || info.truncated {
+    if depth > MAX_DEPTH {
+        info.truncated = true;
         return;
     }
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for entry in rd.flatten() {
+    let Ok(rd) = fs::read_dir(dir) else {
+        info.truncated = true;
+        return;
+    };
+    for entry in rd {
         if info.files >= max_files {
             info.truncated = true;
             return;
         }
+        let Ok(entry) = entry else {
+            info.truncated = true;
+            return;
+        };
         let path = entry.path();
-        let Ok(md) = fs::symlink_metadata(&path) else { continue };
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            info.truncated = true;
+            return;
+        };
         if is_reparse(&md) {
-            continue;
+            info.truncated = true;
+            return;
         }
         if md.is_dir() {
-            dir_info_inner(&path, max_files, info, depth + 1);
+            if let Ok(_guard) = open_directory(&path) {
+                dir_info_inner(&path, max_files, info, depth + 1);
+            } else {
+                info.truncated = true;
+            }
+            if info.truncated {
+                return;
+            }
         } else if md.is_file() {
             info.bytes += md.len();
             info.files += 1;
@@ -275,52 +326,54 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn symlinked_dir_is_not_plain() {
-        let real = tmp("plain_real");
-        let d = tmp("plain_link");
-        std::os::unix::fs::symlink(&real, d.join("lnk")).unwrap();
-        assert!(is_plain_dir(&real));
-        assert!(!is_plain_dir(&d.join("lnk")));
-        assert!(!is_plain_dir(&d.join("nao_existe")));
-        let _ = fs::remove_dir_all(&d);
-        let _ = fs::remove_dir_all(&real);
+    fn junction_in_cleanup_root_preserves_external_files() {
+        let outside = tmp("junction_destination");
+        write(&outside.join("nested/marker"), 10);
+        let root = tmp("junction_parent");
+        let link = root.join("link");
+        junction::create(&outside, &link).unwrap();
+
+        for target in [&link, &link.join("nested")] {
+            let mut stats = Stats::default();
+            sweep(target, &Filter::All, None, true, &mut stats);
+            assert_eq!(stats.files, 0);
+            assert_eq!(stats.skipped, 1);
+            assert!(dir_info(target, 100).truncated);
+        }
+        assert!(outside.join("nested/marker").exists());
+        junction::delete(&link).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
-    fn never_follows_symlinks() {
-        let outside = tmp("outside");
-        write(&outside.join("precious.txt"), 10);
-        let d = tmp("link");
-        std::os::unix::fs::symlink(&outside, d.join("lnk")).unwrap();
-        let mut st = Stats::default();
-        sweep(&d, &Filter::All, None, true, &mut st);
-        assert!(outside.join("precious.txt").exists());
-        assert_eq!(st.files, 0);
-        let _ = fs::remove_dir_all(&d);
-        let _ = fs::remove_dir_all(&outside);
+    fn read_only_file_keeps_its_attributes() {
+        let root = tmp("read_only");
+        let marker = root.join("marker");
+        write(&marker, 8);
+        let original = fs::metadata(&marker).unwrap().permissions();
+        let mut permissions = original.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&marker, permissions).unwrap();
+        let mut stats = Stats::default();
+        sweep(&root, &Filter::All, None, true, &mut stats);
+        assert_eq!((stats.files, stats.skipped), (0, 1));
+        assert!(fs::metadata(&marker).unwrap().permissions().readonly());
+        fs::set_permissions(&marker, original).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn safe_root_rules() {
-        #[cfg(unix)]
-        {
-            assert!(!is_safe_root(Path::new("relativo/pasta")));
-            assert!(!is_safe_root(Path::new("/")));
-            assert!(!is_safe_root(Path::new("/tmp")));
-            assert!(is_safe_root(Path::new("/tmp/abc")));
-        }
-        #[cfg(windows)]
-        {
-            assert!(!is_safe_root(Path::new(r"relativo\pasta")));
-            assert!(!is_safe_root(Path::new(r"C:\")));
-            assert!(!is_safe_root(Path::new(r"C:\Windows")));
-            assert!(!is_safe_root(Path::new(r"\\server\share\pasta")));
-            assert!(is_safe_root(Path::new(r"C:\Windows\Temp")));
-            assert!(is_safe_root(Path::new(r"\\server\share\pasta\sub")));
-        }
+        assert!(!is_safe_root(Path::new(r"relativo\pasta")));
+        assert!(!is_safe_root(Path::new(r"C:\")));
+        assert!(!is_safe_root(Path::new(r"C:\Windows")));
+        assert!(!is_safe_root(Path::new(r"\\server\share\pasta")));
+        assert!(!is_safe_root(Path::new(r"C:\Users\..\Windows\Temp")));
+        assert!(!is_safe_root(Path::new(r"\\.\C:\Windows\Temp")));
+        assert!(is_safe_root(Path::new(r"C:\Windows\Temp")));
+        assert!(is_safe_root(Path::new(r"\\server\share\pasta\sub")));
     }
 
     #[test]

@@ -1,15 +1,55 @@
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{
-    SHEmptyRecycleBinW, SHFileOperationW, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
-    FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHERB_NOCONFIRMATION,
-    SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHFILEOPSTRUCTW, SHQUERYRBINFO,
+    FOLDERID_LocalAppData, FOLDERID_ProgramFiles, SHEmptyRecycleBinW, SHGetKnownFolderPath,
+    SHQueryRecycleBinW, ShellExecuteW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    SHQUERYRBINFO,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+pub fn system_path(relative: &str) -> io::Result<PathBuf> {
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len >= buf.len() {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buf[..len])).join(relative))
+}
+
+fn known_folder(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
+    let mut path = std::ptr::null_mut();
+    let status = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut path) };
+    if status < 0 || path.is_null() {
+        unsafe { CoTaskMemFree(path.cast()) };
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    let folder = unsafe {
+        let len = (0..).find(|&i| *path.add(i) == 0).unwrap_or(0);
+        let folder = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(path, len)));
+        CoTaskMemFree(path.cast());
+        folder
+    };
+    Ok(folder)
+}
+
+pub fn winget_path() -> io::Result<PathBuf> {
+    Ok(known_folder(&FOLDERID_LocalAppData)?.join(r"Microsoft\WindowsApps\winget.exe"))
+}
+
+pub fn program_files() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_ProgramFiles)
+}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -35,8 +75,9 @@ fn wide(s: &str) -> Vec<u16> {
     }
 }
 
-  fn shell_execute(verb: &str, file: &str, args: &str) -> bool {
-    let (verb, file, args) = (wide(verb), wide(file), wide(args));
+  fn shell_execute(verb: &str, file: &OsStr, args: &str) -> bool {
+    let (verb, args) = (wide(verb), wide(args));
+    let file: Vec<_> = file.encode_wide().chain(Some(0)).collect();
     unsafe {
         let r = ShellExecuteW(
             std::ptr::null_mut(),
@@ -52,7 +93,7 @@ fn wide(s: &str) -> Vec<u16> {
 
  pub fn relaunch_elevated(args: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    shell_execute("runas", &exe.to_string_lossy(), args)
+    shell_execute("runas", exe.as_os_str(), args)
 }
 
   pub fn open_disk_cleanup(drive: &str, as_admin: bool) -> bool {
@@ -60,7 +101,8 @@ fn wide(s: &str) -> Vec<u16> {
     if !valid {
         return false;
     }
-    shell_execute(if as_admin { "runas" } else { "open" }, "cleanmgr.exe", &format!("/d {drive}"))
+    let Ok(tool) = system_path("cleanmgr.exe") else { return false };
+    shell_execute(if as_admin { "runas" } else { "open" }, tool.as_os_str(), &format!("/d {drive}"))
 }
 
  pub fn recycle_bin_info() -> (u64, u64) {
@@ -89,19 +131,31 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
    pub fn move_to_recycle_bin(path: &Path) -> bool {
-    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
-    from.push(0);
-    from.push(0);
-    let mut op = SHFILEOPSTRUCTW {
-        hwnd: std::ptr::null_mut(),
-        wFunc: FO_DELETE,
-        pFrom: from.as_ptr(),
-        pTo: std::ptr::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT) as u16,
-        fAnyOperationsAborted: 0,
-        hNameMappings: std::ptr::null_mut(),
-        lpszProgressTitle: std::ptr::null(),
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
-    let r = unsafe { SHFileOperationW(&mut op) };
-    r == 0 && op.fAnyOperationsAborted == 0
+    use windows::Win32::UI::Shell::{
+        FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+        FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+    };
+
+    let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return false;
+        }
+        let result = (|| -> windows::core::Result<bool> {
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None)?;
+            let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            operation.SetOperationFlags(
+                FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING,
+            )?;
+            operation.DeleteItem(&item, None)?;
+            operation.PerformOperations()?;
+            Ok(!operation.GetAnyOperationsAborted()?.as_bool())
+        })();
+        CoUninitialize();
+        result.unwrap_or(false)
+    }
 }

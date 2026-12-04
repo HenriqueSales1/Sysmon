@@ -129,11 +129,11 @@ fn field(row: &[char], start: usize, end: Option<usize>) -> String {
 
 
 fn fetch_packages() -> Result<Vec<Package>, String> {
-    let out = Command::new("winget")
+    let out = crate::sysutil::winget_path().and_then(|winget| Command::new(winget)
         .args(["upgrade", "--accept-source-agreements", "--disable-interactivity"])
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .output())
         .map_err(|_| "Não foi possível abrir o WinGet. Verifique se o Instalador de Aplicativo está instalado.".to_string())?;
 
     if matches!(out.status.code(), Some(NO_APPLICATIONS_FOUND | UPDATE_NOT_APPLICABLE)) {
@@ -186,13 +186,17 @@ fn finish_check(s: &mut WingetState, packages: Result<Vec<Package>, String>) {
  fn run_in_terminal(h: &WingetHandle, targets: Vec<Package>, winget_args: Vec<String>) {
     let joined = winget_args.join(" ");
     let script = format!(
-        "& winget {joined}; $result = $LASTEXITCODE; if ($null -eq $result) {{ $result = 1 }}; if ($result -ne 0) {{ Write-Host ''; $null = Read-Host 'Pressione Enter para voltar ao Sysmon' }}; exit $result"
+        "& $env:SYSMON_WINGET_PATH {joined}; $result = $LASTEXITCODE; if ($null -eq $result) {{ $result = 1 }}; if ($result -ne 0) {{ Write-Host ''; $null = Read-Host 'Pressione Enter para voltar ao Sysmon' }}; exit $result"
     );
     let encoded = encode_utf16le_base64(&script);
-    let result = Command::new("powershell.exe")
-        .args(["-NoProfile", "-EncodedCommand", &encoded])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .status();
+    let result = crate::sysutil::system_path(r"WindowsPowerShell\v1.0\powershell.exe")
+        .and_then(|powershell| {
+            Command::new(powershell)
+                .env("SYSMON_WINGET_PATH", crate::sysutil::winget_path()?)
+                .args(["-NoProfile", "-EncodedCommand", &encoded])
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .status()
+        });
     let warning = match result {
         Ok(status) if status.success() => None,
         Ok(status) => Some(format!("O WinGet informou falha ou interrupção ({status}). Revise os aplicativos pendentes antes de tentar de novo.")),

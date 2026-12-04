@@ -2,7 +2,6 @@
 
 mod cleaner;
 mod collector;
-mod fsclean;
 mod gpu;
 mod icons;
 mod release_check;
@@ -18,17 +17,25 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
+use winit::platform::windows::{IconExtWindows, WindowExtWindows};
 
 pub const WINDOW_TITLE: &str = "Sysmon";
 
    fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--window") {
+        let (_window_lock, _) = tray::named_lock(r"Local\Sysmon.Window.InUse").map_err(app_error)?;
         return run_window();
     }
-    if tray::already_running() {
+    let (_tray_lock, already_running) =
+        tray::named_lock(r"Local\Sysmon.Tray.SingleInstance").map_err(app_error)?;
+    if already_running {
         return Ok(());
     }
-    tray::run()
+    tray::run().map_err(app_error)
+}
+
+fn app_error(error: std::io::Error) -> eframe::Error {
+    eframe::Error::AppCreation(Box::new(error))
 }
 
 fn run_window() -> eframe::Result {
@@ -65,6 +72,11 @@ fn run_window() -> eframe::Result {
         WINDOW_TITLE,
         options,
         Some(ctx),
-        Box::new(move |_cc| Ok(Box::new(ui::SysmonApp::new(state, start_tab.as_deref(), start_theme.as_deref())))),
+        Box::new(move |cc| {
+            if let Some(window) = cc.winit_window() {
+                window.set_taskbar_icon(Some(winit::window::Icon::from_resource(1, None)?));
+            }
+            Ok(Box::new(ui::SysmonApp::new(state, start_tab.as_deref(), start_theme.as_deref())))
+        }),
     )
 }

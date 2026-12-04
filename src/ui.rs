@@ -10,7 +10,7 @@ use eframe::egui::{
 
 use crate::cleaner::{self, Category, CleanerHandle, Status as CleanStatus};
 use crate::collector::{ProcInfo, Snapshot};
-use crate::fsclean::fmt_bytes;
+use crate::cleaner::fmt_bytes;
 use crate::gpu::AdapterId;
 use crate::release_check::{ReleaseCheck, ResultKind, RELEASES_URL};
 use crate::{icons, settings};
@@ -434,6 +434,8 @@ fn sidebar_release_footer(ui: &mut egui::Ui, compact: bool, width: f32, release:
                 ui.label(RichText::new(VERSION).font(FontId::monospace(design::SIDEBAR_VERSION_FONT)));
             });
         }
+        ui.add_space(design::GAP);
+        ui.separator();
         action.clicked()
     }).inner;
     if should_check {
@@ -1502,7 +1504,7 @@ impl SysmonApp {
                     let modal = egui::Modal::new(egui::Id::unique("close_browsers")).show(ctx, |ui| {
                         ui.set_max_width(430.0);
                         ui.heading("Fechar navegadores para limpar o cache?");
-                        ui.label("O Sysmon encerrará Chrome, Edge, Brave e Firefox que estiverem abertos na sua conta. Downloads e trabalho não salvo em abas podem ser interrompidos.");
+                        ui.label("O Sysmon fechará os navegadores compatíveis abertos na sua conta. Downloads e trabalho não salvo em abas podem ser interrompidos.");
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Sim, fechar e limpar").clicked() {
                                 Some(true)

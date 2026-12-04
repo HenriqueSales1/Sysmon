@@ -1,4 +1,6 @@
-   use std::process::{Child, Command};
+use std::cell::RefCell;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenu,
     TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, HICON, ICONINFO, IDI_APPLICATION,
     MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_APP, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NULL,
+    WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
@@ -30,25 +32,13 @@ const MAX_TIP: usize = 127;
 
 const TRAY_ICON_ID: u32 = 1;
 const WM_TRAY_ICON: u32 = WM_APP + 1;
-const WM_APP_TOOLTIP: u32 = WM_APP + 2;
+const TIMER_TOOLTIP: usize = 2;
+const TOOLTIP_INTERVAL_MS: u32 = 2000;
 const TIMER_RETRY_ADD: usize = 1;
 const RETRY_INTERVAL_MS: u32 = 1000;
 
 const IDM_OPEN: u32 = 1;
 const IDM_QUIT: u32 = 2;
-
-#[derive(Clone, Copy)]
-struct SendHwnd(usize);
-
-impl SendHwnd {
-    fn from_hwnd(hwnd: HWND) -> Self {
-        Self(hwnd as usize)
-    }
-
-    fn as_hwnd(self) -> HWND {
-        self.0 as HWND
-    }
-}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -234,16 +224,19 @@ fn create_hicon() -> HICON {
     }
 }
 
- pub fn already_running() -> bool {
+pub fn named_lock(name: &str) -> std::io::Result<(OwnedHandle, bool)> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name = wide("Local\\Sysmon.Tray.SingleInstance");
-    unsafe {
-        let _handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        GetLastError() == ERROR_ALREADY_EXISTS
-    }
-}
 
+    let name = wide(name);
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    let status = unsafe { GetLastError() };
+    if handle.is_null() {
+        return Err(std::io::Error::from_raw_os_error(status as i32));
+    }
+    let lock = unsafe { OwnedHandle::from_raw_handle(handle) };
+    Ok((lock, status == ERROR_ALREADY_EXISTS))
+}
 
 struct TrayState {
     hwnd: HWND,
@@ -253,6 +246,15 @@ struct TrayState {
     added: bool,
     taskbar_created_msg: u32,
     window: Option<Child>,
+    shared: SharedState,
+}
+
+impl Drop for TrayState {
+    fn drop(&mut self) {
+        if self.owns_icon && !self.hicon.is_null() {
+            unsafe { DestroyIcon(self.hicon) };
+        }
+    }
 }
 
 fn fill_tip(buf: &mut [u16; 128], tip: &str) {
@@ -335,6 +337,9 @@ fn remove_tray_icon(state: &mut TrayState) {
 }
 
 fn update_tooltip(state: &mut TrayState, tip: String) {
+    if state.tooltip == tip {
+        return;
+    }
     state.tooltip = tip;
     if !state.added {
         return;
@@ -347,11 +352,11 @@ fn update_tooltip(state: &mut TrayState, tip: String) {
     }
 }
 
-fn show_context_menu(state: &mut TrayState) {
+fn show_context_menu(hwnd: HWND) -> u32 {
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
-            return;
+            return 0;
         }
         let open_txt = wide("Abrir");
         let quit_txt = wide("Sair");
@@ -361,31 +366,20 @@ fn show_context_menu(state: &mut TrayState) {
 
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
-        SetForegroundWindow(state.hwnd);
+        SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenu(
             menu,
             TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
             pt.x,
             pt.y,
             0,
-            state.hwnd,
+            hwnd,
             std::ptr::null(),
         );
-        PostMessageW(state.hwnd, WM_NULL, 0, 0);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
 
-        match cmd as u32 {
-            IDM_OPEN => open_window(&mut state.window),
-            IDM_QUIT => {
-                if let Some(mut child) = state.window.take() {
-                    let _ = child.kill();
-                }
-                remove_tray_icon(state);
-                DestroyWindow(state.hwnd);
-                PostQuitMessage(0);
-            }
-            _ => {}
-        }
+        cmd as u32
     }
 }
 
@@ -395,67 +389,92 @@ unsafe extern "system" fn tray_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_NCCREATE {
-        let cs = &*(lparam as *const windows_sys::Win32::UI::WindowsAndMessaging::CREATESTRUCTW);
-        let state = &mut *(cs.lpCreateParams as *mut TrayState);
-        state.hwnd = hwnd;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
-        return DefWindowProcW(hwnd, msg, wparam, lparam);
-    }
+    let command = if msg == WM_TRAY_ICON {
+        match lparam as u32 {
+            WM_LBUTTONDBLCLK => IDM_OPEN,
+            WM_RBUTTONUP | WM_CONTEXTMENU => show_context_menu(hwnd),
+            _ => 0,
+        }
+    } else {
+        0
+    };
 
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayState;
-    if ptr.is_null() {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<TrayState>;
+    let Some(slot) = ptr.as_ref() else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
+    };
+    let Ok(mut state) = slot.try_borrow_mut() else {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    };
+    if command == IDM_QUIT {
+        let child = state.window.take();
+        drop(state);
+        if let Some(mut child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        DestroyWindow(hwnd);
+        return 0;
     }
-    let state = &mut *ptr;
-
     if msg == state.taskbar_created_msg && state.taskbar_created_msg != 0 {
         state.added = false;
-        add_tray_icon(state);
+        add_tray_icon(&mut state);
         return 0;
     }
 
     match msg {
-        WM_CREATE => 0,
         WM_TIMER if wparam == TIMER_RETRY_ADD => {
             if !state.added {
-                add_tray_icon(state);
+                add_tray_icon(&mut state);
             } else {
                 KillTimer(hwnd, TIMER_RETRY_ADD);
             }
             0
         }
-        WM_APP_TOOLTIP => {
-            let tip = *Box::from_raw(wparam as *mut String);
-            update_tooltip(state, tip);
+        WM_TIMER if wparam == TIMER_TOOLTIP => {
+            let tip = {
+                let shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+                tooltip(&shared.latest)
+            };
+            update_tooltip(&mut state, tip);
             0
         }
         WM_TRAY_ICON => {
-            match lparam as u32 {
-                WM_LBUTTONDBLCLK => open_window(&mut state.window),
-                WM_RBUTTONUP | WM_CONTEXTMENU => show_context_menu(state),
-                _ => {}
+            if command == IDM_OPEN {
+                open_window(&mut state.window);
             }
             0
         }
         WM_DESTROY => {
             KillTimer(hwnd, TIMER_RETRY_ADD);
-            remove_tray_icon(state);
-            if state.owns_icon && !state.hicon.is_null() {
-                DestroyIcon(state.hicon);
-            }
-            state.hicon = std::ptr::null_mut();
+            KillTimer(hwnd, TIMER_TOOLTIP);
+            remove_tray_icon(&mut state);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            drop(Box::from_raw(ptr));
+            PostQuitMessage(0);
             0
         }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        _ => {
+            drop(state);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
     }
 }
 
- pub fn run() -> ! {
+pub fn run() -> std::io::Result<()> {
     let class_name = wide("SysmonTrayWindowClass");
     let taskbar_msg_name = wide("TaskbarCreated");
+
+    let shared: SharedState = Arc::new(Mutex::new(Shared::default()));
+    let state = Box::new(RefCell::new(TrayState {
+        hwnd: std::ptr::null_mut(),
+        hicon: create_hicon(),
+        owns_icon: true,
+        tooltip: "Coletando dados...".to_string(),
+        added: false,
+        taskbar_created_msg: unsafe { RegisterWindowMessageW(taskbar_msg_name.as_ptr()) },
+        window: None,
+        shared: Arc::clone(&shared),
+    }));
 
     let hwnd = unsafe {
         let hinstance = get_instance_handle();
@@ -466,20 +485,8 @@ unsafe extern "system" fn tray_wnd_proc(
             ..std::mem::zeroed()
         };
         if RegisterClassW(&wc) == 0 {
-            #[cfg(debug_assertions)]
-            eprintln!("[tray] RegisterClassW falhou: {}", std::io::Error::last_os_error());
+            return Err(std::io::Error::last_os_error());
         }
-
-        let state = Box::new(TrayState {
-            hwnd: std::ptr::null_mut(),
-            hicon: create_hicon(),
-            owns_icon: true,
-            tooltip: "Coletando dados...".to_string(),
-            added: false,
-            taskbar_created_msg: RegisterWindowMessageW(taskbar_msg_name.as_ptr()),
-            window: None,
-        });
-        let raw_state = Box::into_raw(state);
 
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -493,41 +500,51 @@ unsafe extern "system" fn tray_wnd_proc(
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinstance,
-            raw_state as *const _,
+            std::ptr::null(),
         );
         if hwnd.is_null() {
-            let st = Box::from_raw(raw_state);
-            if !st.hicon.is_null() {
-                DestroyIcon(st.hicon);
-            }
-            panic!("falha ao criar janela oculta da bandeja: {}", std::io::Error::last_os_error());
+            return Err(std::io::Error::last_os_error());
         }
-        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayState;
-        if !ptr.is_null() {
-            add_tray_icon(&mut *ptr);
+        use windows_sys::Win32::Foundation::SetLastError;
+        SetLastError(0);
+        if SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&raw const *state) as isize) == 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(0) {
+                DestroyWindow(hwnd);
+                return Err(error);
+            }
+        }
+        let mut setup = state.borrow_mut();
+        setup.hwnd = hwnd;
+        add_tray_icon(&mut setup);
+        drop(setup);
+        if SetTimer(hwnd, TIMER_TOOLTIP, TOOLTIP_INTERVAL_MS, None) == 0 {
+            let error = std::io::Error::last_os_error();
+            DestroyWindow(hwnd);
+            return Err(error);
         }
         hwnd
     };
 
-    let state: SharedState = Arc::new(Mutex::new(Shared::default()));
-    let target = SendHwnd::from_hwnd(hwnd);
-    collector::spawn(state, Duration::from_secs(2), move |snap| {
-        let boxed = Box::into_raw(Box::new(tooltip(snap)));
-        unsafe {
-            if PostMessageW(target.as_hwnd(), WM_APP_TOOLTIP, boxed as WPARAM, 0) == 0 {
-                drop(Box::from_raw(boxed));
-            }
-        }
-    });
+    collector::spawn(shared, Duration::from_millis(TOOLTIP_INTERVAL_MS.into()), |_| {});
 
     unsafe {
         let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        loop {
+            match GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) {
+                -1 => {
+                    let error = std::io::Error::last_os_error();
+                    DestroyWindow(hwnd);
+                    return Err(error);
+                }
+                0 => return Ok(()),
+                _ => {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
         }
     }
-    std::process::exit(0);
 }
 
 #[cfg(test)]

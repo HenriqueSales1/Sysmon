@@ -57,7 +57,10 @@ fn fetch() -> ResultKind {
             exit 1
         }
     "#;
-    let Ok(output) = Command::new("powershell.exe")
+    let Ok(powershell) = crate::sysutil::system_path(r"WindowsPowerShell\v1.0\powershell.exe") else {
+        return ResultKind::Error;
+    };
+    let Ok(output) = Command::new(powershell)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
