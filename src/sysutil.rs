@@ -91,6 +91,10 @@ fn wide(s: &str) -> Vec<u16> {
     }
 }
 
+pub fn open_url(url: &str) -> bool {
+    shell_execute("open", OsStr::new(url), "")
+}
+
  pub fn relaunch_elevated(args: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     shell_execute("runas", exe.as_os_str(), args)

@@ -388,8 +388,7 @@ fn sidebar_release_footer(ui: &mut egui::Ui, compact: bool, width: f32, release:
         if !compact {
             sidebar_footer_line(ui, width, |ui| {
                 if let Some(tag) = available {
-                    ui.hyperlink_to(RichText::new(status).small(), RELEASES_URL)
-                        .on_hover_text(format!("Baixar {tag} no GitHub"));
+                    release_link(ui, RichText::new(status).small(), format!("Baixar {tag} no GitHub"));
                 } else {
                     if matches!(release, ReleaseCheck::Finished(ResultKind::Current)) {
                         let size = design::SIDEBAR_STATUS_ICON_SIZE;
@@ -422,8 +421,7 @@ fn sidebar_release_footer(ui: &mut egui::Ui, compact: bool, width: f32, release:
             let version = RichText::new(VERSION).small();
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if let Some(tag) = available {
-                ui.hyperlink_to(version.underline(), RELEASES_URL)
-                    .on_hover_text(format!("Sysmon {VERSION} · baixar {tag} no GitHub"));
+                release_link(ui, version.underline(), format!("Sysmon {VERSION} · baixar {tag} no GitHub"));
             } else {
                 ui.label(version.color(pal().text_dim))
                     .on_hover_text(format!("Sysmon {VERSION}\n{status}"));
@@ -440,6 +438,20 @@ fn sidebar_release_footer(ui: &mut egui::Ui, compact: bool, width: f32, release:
     }).inner;
     if should_check {
         release.start(ui.ctx());
+    }
+}
+
+fn release_link(ui: &mut egui::Ui, label: RichText, hint: String) {
+    let response = ui.link(label);
+    let failure_id = response.id.with("open_failed");
+    if response.clicked() || response.clicked_with_open_in_background() {
+        let failed = !sysutil::open_url(RELEASES_URL);
+        ui.data_mut(|data| data.insert_temp(failure_id, failed));
+    }
+    if ui.data(|data| data.get_temp::<bool>(failure_id)).unwrap_or(false) {
+        response.on_hover_text(format!("Não foi possível abrir o navegador. Acesse {RELEASES_URL}"));
+    } else {
+        response.on_hover_text(hint);
     }
 }
 
