@@ -12,6 +12,7 @@ use crate::cleaner::{self, Category, CleanerHandle, Status as CleanStatus};
 use crate::collector::{ProcInfo, Snapshot};
 use crate::fsclean::fmt_bytes;
 use crate::gpu::AdapterId;
+use crate::release_check::{ReleaseCheck, ResultKind, RELEASES_URL};
 use crate::{icons, settings};
 use crate::shared::{History, SharedState, HISTORY, WANT_PROCESSES};
 use crate::sysutil;
@@ -48,7 +49,7 @@ impl Tab {
         match self {
             Self::Performance => icons::ACTIVITY,
             Self::Processes => icons::LIST,
-            Self::Updates => icons::DOWNLOAD,
+            Self::Updates => icons::PACKAGE_SEARCH,
             Self::Cleanup => icons::TRASH,
         }
     }
@@ -107,6 +108,7 @@ impl ThemeChoice {
 enum Confirm {
     None,
     Clean,
+    CloseBrowsers,
     Orphans,
 }
 
@@ -120,6 +122,7 @@ enum ProcCol {
 pub struct SysmonApp {
     shared: SharedState,
     winget: WingetHandle,
+    release_check: ReleaseCheck,
     tab: Tab,
     saved_tab: Tab,
     saved_cores: bool,
@@ -160,6 +163,7 @@ impl SysmonApp {
         Self {
             shared,
             winget: Default::default(),
+            release_check: ReleaseCheck::default(),
             tab,
             saved_tab: tab,
             saved_cores: cores_view,
@@ -213,7 +217,11 @@ impl eframe::App for SysmonApp {
             apply_style(&ctx, theme);
             self.styled_for = Some(theme);
         }
-        sidebar(ui, &mut self.tab, &mut self.sidebar_collapsed);
+        if matches!(&self.release_check, ReleaseCheck::Idle) {
+            self.release_check.start(&ctx);
+        }
+        self.release_check.poll();
+        sidebar(ui, &mut self.tab, &mut self.sidebar_collapsed, &mut self.release_check);
         topbar(ui, self.tab, &mut self.theme_choice);
         WANT_PROCESSES.store(self.tab == Tab::Processes, Ordering::Relaxed);
 
@@ -319,30 +327,135 @@ fn apply_style(ctx: &egui::Context, theme: Theme) {
     });
 }
 
-fn sidebar(ui: &mut egui::Ui, current: &mut Tab, collapsed: &mut bool) {
-    let width = if *collapsed { design::SIDEBAR_COMPACT } else { design::SIDEBAR_EXPANDED };
+fn sidebar(ui: &mut egui::Ui, current: &mut Tab, collapsed: &mut bool, release: &mut ReleaseCheck) {
+    let compact = *collapsed;
+    let width = if compact { design::SIDEBAR_COMPACT } else { design::SIDEBAR_EXPANDED };
     egui::Panel::left("navigation")
         .resizable(false)
         .exact_size(width + 2.0 * f32::from(design::SIDEBAR_PAD))
         .frame(egui::Frame::new().fill(pal().card_bg).inner_margin(Margin::same(design::SIDEBAR_PAD)))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            let (symbol, label) = if *collapsed {
+            let width = width.min(ui.available_width());
+            let row_h = design::SIDEBAR_ROW_HEIGHT;
+            let icon_width = if compact { design::SIDEBAR_ICON_BUTTON } else { design::SIDEBAR_COMPACT };
+            ui.spacing_mut().item_spacing.y = design::SIDEBAR_ROW_GAP;
+
+            let (symbol, label) = if compact {
                 (icons::PANEL_LEFT_OPEN, "Expandir navegação")
             } else {
                 (icons::PANEL_LEFT_CLOSE, "Recolher navegação")
             };
-            if sidebar_button(ui, symbol, label, true, false, vec2(42.0, 38.0)).clicked() {
-                *collapsed = !*collapsed;
+            let toggle = ui.horizontal(|ui| {
+                if compact {
+                    ui.add_space((width - icon_width).max(0.0) * 0.5);
+                }
+                sidebar_button(ui, symbol, label, true, false, vec2(icon_width.min(width), row_h))
+            }).inner;
+            if toggle.clicked() {
+                *collapsed = !compact;
                 settings::save("sidebar_collapsed", if *collapsed { "1" } else { "0" });
+                ui.ctx().request_repaint();
             }
+
             ui.add_space(design::HEADER_GAP);
             for tab in Tab::ALL {
-                if sidebar_button(ui, tab.icon(), tab.label(), *collapsed, *current == tab, vec2(width, 39.0)).clicked() {
+                if sidebar_button(ui, tab.icon(), tab.label(), compact, *current == tab, vec2(width, row_h)).clicked() {
                     *current = tab;
                 }
             }
+            sidebar_release_footer(ui, compact, width, release);
         });
+}
+
+fn sidebar_release_footer(ui: &mut egui::Ui, compact: bool, width: f32, release: &mut ReleaseCheck) {
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    let checking = matches!(release, ReleaseCheck::Checking(_));
+    let available = match &*release {
+        ReleaseCheck::Finished(ResultKind::Available(tag)) => Some(tag.as_str()),
+        _ => None,
+    };
+    let status = match &*release {
+        ReleaseCheck::Idle => "",
+        ReleaseCheck::Checking(_) => "Consultando GitHub…",
+        ReleaseCheck::Finished(ResultKind::Current) => "Versão em dia",
+        ReleaseCheck::Finished(ResultKind::Unpublished) => "Sem versão publicada",
+        ReleaseCheck::Finished(ResultKind::Error) => "Falha na consulta",
+        ReleaseCheck::Finished(ResultKind::Available(_)) => "Baixar nova versão",
+    };
+    let layout = Layout::bottom_up(if compact { Align::Center } else { Align::Min });
+    let should_check = ui.with_layout(layout, |ui| {
+        ui.add_space(design::GAP);
+        if !compact {
+            sidebar_footer_line(ui, width, |ui| {
+                if let Some(tag) = available {
+                    ui.hyperlink_to(RichText::new(status).small(), RELEASES_URL)
+                        .on_hover_text(format!("Baixar {tag} no GitHub"));
+                } else {
+                    if matches!(release, ReleaseCheck::Finished(ResultKind::Current)) {
+                        let size = design::SIDEBAR_STATUS_ICON_SIZE;
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+                        icons::paint(ui, icons::CHECK, rect.center(), size, pal().text_dim);
+                    }
+                    let response = ui.label(RichText::new(status).small().color(pal().text_dim));
+                    if matches!(release, ReleaseCheck::Finished(ResultKind::Error)) {
+                        response.on_hover_text("Use Verificar versão para tentar novamente.");
+                    }
+                }
+            });
+        }
+
+        let icon = if checking { icons::LOADER_CIRCLE } else { icons::DOWNLOAD };
+        let action_width = if compact { width.min(design::SIDEBAR_ICON_BUTTON) } else { width };
+        let action = ui.add_enabled_ui(!checking, |ui| {
+            sidebar_button(
+                ui, icon, "Verificar versão", compact, false,
+                vec2(action_width, design::SIDEBAR_ROW_HEIGHT),
+            )
+        }).inner;
+        let action = if compact && checking {
+            action.on_disabled_hover_text(status)
+        } else {
+            action
+        };
+
+        if compact {
+            let version = RichText::new(VERSION).small();
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            if let Some(tag) = available {
+                ui.hyperlink_to(version.underline(), RELEASES_URL)
+                    .on_hover_text(format!("Sysmon {VERSION} · baixar {tag} no GitHub"));
+            } else {
+                ui.label(version.color(pal().text_dim))
+                    .on_hover_text(format!("Sysmon {VERSION}\n{status}"));
+            }
+        } else {
+            sidebar_footer_line(ui, width, |ui| {
+                ui.label(RichText::new("Sysmon").small());
+                ui.label(RichText::new(VERSION).font(FontId::monospace(design::SIDEBAR_VERSION_FONT)));
+            });
+        }
+        action.clicked()
+    }).inner;
+    if should_check {
+        release.start(ui.ctx());
+    }
+}
+
+fn sidebar_footer_line(ui: &mut egui::Ui, width: f32, content: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(design::SIDEBAR_META_INSET);
+        ui.allocate_ui_with_layout(
+            vec2((width - design::SIDEBAR_META_INSET).max(0.0), design::SIDEBAR_META_HEIGHT),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_height(design::SIDEBAR_META_HEIGHT);
+                ui.spacing_mut().item_spacing.x = design::SIDEBAR_META_GAP;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                content(ui);
+            },
+        );
+    });
 }
 
 fn sidebar_button(
@@ -354,9 +467,9 @@ fn sidebar_button(
     size: Vec2,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label));
     let radius = CornerRadius::same(7);
-    let accent = pal().text;
+    let accent = if ui.is_enabled() { pal().text } else { pal().text_off };
     if selected || response.hovered() {
         let fill = if selected { tint(pal().control_bg, pal().text, 0.10) } else { pal().control_bg };
         ui.painter().rect_filled(rect, radius, fill);
@@ -373,7 +486,7 @@ fn sidebar_button(
             pos2(rect.left() + 37.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(14.0),
+            FontId::proportional(design::SIDEBAR_LABEL_FONT),
             accent,
         );
         response
@@ -1167,7 +1280,7 @@ impl SysmonApp {
 
         page(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if primary_button(ui, "Verificar atualizações", accent, !busy).clicked() {
+                if primary_button(ui, "Verificar atualizações de aplicativos", accent, !busy).clicked() {
                     winget::check(&self.winget, ctx);
                 }
                 if secondary_button(ui, "Atualizar tudo", !busy && !packages.is_empty()).clicked() {
@@ -1321,7 +1434,8 @@ impl SysmonApp {
             .map(|o| o.path.clone())
             .collect();
 
-        let reviewing = self.confirm == Confirm::Clean;
+        let reviewing = matches!(self.confirm, Confirm::Clean | Confirm::CloseBrowsers);
+        let includes_browsers = chosen.iter().any(|&index| self.cats[index].id == cleaner::BROWSER_CACHE);
         let empty_recycle_bin = chosen.iter().any(|&i| self.cats[i].id == "recycle");
 
         page(ui, |ui| {
@@ -1369,17 +1483,44 @@ impl SysmonApp {
                     }
                     ui.horizontal_wrapped(|ui| {
                         if primary_button(ui, "Confirmar limpeza", pal().text, !busy && !chosen.is_empty()).clicked() {
-                            self.confirm = Confirm::None;
-                            let cats = chosen.iter().map(|&i| self.cats[i].clone()).collect();
-                            cleaner::clean(&self.cleaner, ctx, cats);
+                            if includes_browsers {
+                                self.confirm = Confirm::CloseBrowsers;
+                            } else {
+                                self.confirm = Confirm::None;
+                                let cats = chosen.iter().map(|&i| self.cats[i].clone()).collect();
+                                cleaner::clean(&self.cleaner, ctx, cats, false);
+                            }
                         }
-                        if secondary_button(ui, "Voltar à seleção", true).clicked()
-                            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                        if secondary_button(ui, "Voltar à seleção", self.confirm == Confirm::Clean).clicked()
+                            || (self.confirm == Confirm::Clean && ui.input(|i| i.key_pressed(egui::Key::Escape)))
                         {
                             self.confirm = Confirm::None;
                         }
                     });
                 });
+                if self.confirm == Confirm::CloseBrowsers {
+                    let modal = egui::Modal::new(egui::Id::unique("close_browsers")).show(ctx, |ui| {
+                        ui.set_max_width(430.0);
+                        ui.heading("Fechar navegadores para limpar o cache?");
+                        ui.label("O Sysmon encerrará Chrome, Edge, Brave e Firefox que estiverem abertos na sua conta. Downloads e trabalho não salvo em abas podem ser interrompidos.");
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Sim, fechar e limpar").clicked() {
+                                Some(true)
+                            } else if ui.button("Não, pular o cache").clicked() {
+                                Some(false)
+                            } else {
+                                None
+                            }
+                        }).inner
+                    });
+                    if let Some(close) = modal.inner {
+                        self.confirm = Confirm::None;
+                        let cats = chosen.iter().map(|&i| self.cats[i].clone()).collect();
+                        cleaner::clean(&self.cleaner, ctx, cats, close);
+                    } else if modal.should_close() {
+                        self.confirm = Confirm::Clean;
+                    }
+                }
                 return;
             }
 

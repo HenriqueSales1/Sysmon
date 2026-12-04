@@ -14,6 +14,10 @@ pub const DOWNLOAD: Icon = (
     "bytes://download.svg",
     include_bytes!("../assets/icons/download.svg"),
 );
+pub const PACKAGE_SEARCH: Icon = (
+    "bytes://package-search.svg",
+    include_bytes!("../assets/icons/package-search.svg"),
+);
 pub const TRASH: Icon = (
     "bytes://trash.svg",
     include_bytes!("../assets/icons/trash.svg"),

@@ -1,4 +1,5 @@
  use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -6,11 +7,14 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use eframe::egui;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use winreg::RegKey;
 
 use crate::fsclean::{self, Filter, Stats};
 use crate::sysutil;
+
+pub const BROWSER_CACHE: &str = "browsers";
 
 const DAY: Duration = Duration::from_secs(86_400);
  const ORPHAN_MIN_IDLE_DAYS: u64 = 180;
@@ -156,9 +160,9 @@ pub fn categories() -> Vec<Category> {
         }
     }
     cats.push(Category {
-        id: "browsers",
+        id: BROWSER_CACHE,
         name: "Cache dos navegadores",
-        desc: "Chrome, Edge, Brave e Firefox. Só o cache: senhas, cookies e histórico não são tocados. Feche os navegadores antes.",
+        desc: "Chrome, Edge, Brave e Firefox. A limpeza remove o cache. A confirmação permite fechar os navegadores ou pular esta categoria.",
         needs_admin: false,
         default_on: true,
         kind: Kind::Folders(t),
@@ -426,7 +430,45 @@ fn clean_category(cat: &Category) -> Stats {
     }
 }
 
-pub fn clean(h: &CleanerHandle, ctx: &egui::Context, cats: Vec<Category>) {
+fn supported_browser(name: &OsStr) -> bool {
+    ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+        .iter()
+        .any(|browser| name.eq_ignore_ascii_case(OsStr::new(browser)))
+}
+
+fn close_browsers() -> bool {
+    let refresh = ProcessRefreshKind::nothing().with_user(UpdateKind::OnlyIfNotSet);
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
+    let browser = |process: &&sysinfo::Process| supported_browser(process.name());
+    if !system.processes().values().any(|process| supported_browser(process.name())) {
+        return true;
+    }
+    let Some(user) = system.process(Pid::from_u32(std::process::id())).and_then(|p| p.user_id()).cloned() else {
+        return false;
+    };
+
+    let candidates = system.processes().values().filter(browser);
+    if candidates.clone().any(|process| process.user_id().is_none()) {
+        return false;
+    }
+    for process in candidates.filter(|process| process.user_id() == Some(&user)) {
+        process.kill();
+    }
+
+    for _ in 0..20 {
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
+        let remains = system.processes().values().filter(browser)
+            .any(|process| process.user_id().is_none_or(|owner| owner == &user));
+        if !remains {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+pub fn clean(h: &CleanerHandle, ctx: &egui::Context, cats: Vec<Category>, allow_browser_close: bool) {
     let elevated = sysutil::is_elevated();
     let cats: Vec<Category> = cats.into_iter().filter(|c| !c.needs_admin || elevated).collect();
     if cats.is_empty() || !begin(h, Status::Cleaning) {
@@ -434,8 +476,20 @@ pub fn clean(h: &CleanerHandle, ctx: &egui::Context, cats: Vec<Category>) {
     }
     let (h, ctx) = (h.clone(), ctx.clone());
     thread::spawn(move || {
+        let mut browser_note = "";
         let mut total = Stats::default();
         for cat in &cats {
+            if cat.id == BROWSER_CACHE {
+                if !allow_browser_close {
+                    browser_note = " O cache dos navegadores foi pulado.";
+                    continue;
+                }
+                set_progress(&h, &ctx, "Fechando navegadores…");
+                if !close_browsers() {
+                    browser_note = " O cache foi preservado porque não foi possível confirmar que os navegadores fecharam.";
+                    continue;
+                }
+            }
             set_progress(&h, &ctx, &format!("Limpando: {}", cat.name));
             let st = clean_category(cat);
             total.bytes += st.bytes;
@@ -451,7 +505,7 @@ pub fn clean(h: &CleanerHandle, ctx: &egui::Context, cats: Vec<Category>) {
                 s.results.insert(id, r);
             }
             s.report = Some(format!(
-                "Liberados {} em {} itens.{}",
+                "Liberados {} em {} itens.{}{browser_note}",
                 fsclean::fmt_bytes(total.bytes),
                 total.files,
                 if total.skipped > 0 {
@@ -518,6 +572,37 @@ pub fn trash_orphans(h: &CleanerHandle, ctx: &egui::Context, paths: Vec<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declining_browser_close_skips_cache_removal() {
+        let handle = CleanerHandle::default();
+        clean(
+            &handle,
+            &egui::Context::default(),
+            vec![Category {
+                id: BROWSER_CACHE,
+                name: "Cache de teste",
+                desc: "",
+                needs_admin: false,
+                default_on: false,
+                kind: Kind::Folders(Vec::new()),
+            }],
+            false,
+        );
+
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            {
+                let state = lock(&handle);
+                if state.status == Status::Idle {
+                    assert!(state.report.as_deref().unwrap().contains("O cache dos navegadores foi pulado."));
+                    break;
+                }
+            }
+            assert!(std::time::Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn orphan_candidate_validation() {

@@ -5,6 +5,7 @@ mod collector;
 mod fsclean;
 mod gpu;
 mod icons;
+mod release_check;
 mod settings;
 mod shared;
 mod sysutil;
