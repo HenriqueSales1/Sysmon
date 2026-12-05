@@ -1,25 +1,12 @@
-# =====================================================================
-# Rust / Cargo
-# =====================================================================
 /target/
 **/*.rs.bk
 *.pdb
 
-# Cargo.lock FICA versionado: este projeto é um aplicativo (não uma biblioteca),
-# então o lock garante builds reproduzíveis.
-
-# =====================================================================
-# Instalador (Inno Setup) - só o que é GERADO fica de fora
-# =====================================================================
-# O script (.iss), os assets e os arquivos de configuração continuam versionados.
-
-# Saída do compilador do Inno Setup (Setup.exe). A pasta padrão é "Output".
 /installer/Output/
 /installer/output/
 /installer/dist/
 /dist/
 
-# Arquivos intermediários copiados para montar o instalador
 /installer/build/
 /installer/staging/
 /installer/.cache/
