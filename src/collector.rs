@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{DiskRefreshKind, Disks, ProcessesToUpdate, System};
 
+use crate::disk::{DiskActivity, DiskMonitor};
 use crate::gpu::{GpuInfo, GpuMonitor};
 use crate::shared::{SharedState, WANT_PROCESSES};
 
@@ -41,6 +42,7 @@ pub struct Snapshot {
     pub ram_total_gb: f64,
     pub ram_pct: f32,
     pub disks: Vec<DiskInfo>,
+    pub physical_disks: Vec<DiskActivity>,
     pub disk_read_mbs: f32,
     pub disk_write_mbs: f32,
     pub uptime_s: u64,
@@ -60,13 +62,14 @@ fn disk_label(mount: &Path) -> String {
 }
 
 
-pub fn spawn<F>(shared: SharedState, interval: Duration, on_tick: F)
+pub fn spawn<F>(shared: SharedState, interval: Duration, per_disk: bool, on_tick: F)
 where
     F: Fn(&Snapshot) + Send + 'static,
 {
     thread::spawn(move || {
         let mut sys = System::new();
         let mut gpu_monitor = GpuMonitor::new();
+        let mut disk_monitor = if per_disk { DiskMonitor::new() } else { None };
 
         let disk_kind = DiskRefreshKind::nothing().with_storage().with_io_usage();
         let mut disks = Disks::new_with_refreshed_list_specifics(disk_kind);
@@ -151,6 +154,7 @@ where
                 ram_total_gb: ram_total / GIB,
                 ram_pct: if ram_total > 0.0 { (ram_used / ram_total * 100.0) as f32 } else { 0.0 },
                 disks: disk_list,
+                physical_disks: disk_monitor.as_mut().map_or_else(Vec::new, DiskMonitor::sample),
                 disk_read_mbs: read as f32 / dt / MIB,
                 disk_write_mbs: written as f32 / dt / MIB,
                 uptime_s: System::uptime(),

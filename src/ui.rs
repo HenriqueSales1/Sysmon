@@ -40,7 +40,7 @@ impl Tab {
         match self {
             Tab::Performance => "Desempenho",
             Tab::Processes => "Processos",
-            Tab::Updates => "Atualizações",
+            Tab::Updates => "Gerenciador de pacotes",
             Tab::Cleanup => "Limpeza",
         }
     }
@@ -104,6 +104,32 @@ impl ThemeChoice {
     }
 }
 
+pub fn panel_options(args: &[String]) -> usize {
+    let tab = args.iter().find_map(|arg| arg.strip_prefix("--tab=")).and_then(Tab::from_key);
+    let theme = args.iter().find_map(|arg| arg.strip_prefix("--theme=")).and_then(ThemeChoice::from_str);
+    let tab = tab.and_then(|tab| Tab::ALL.iter().position(|item| *item == tab))
+        .map_or(0, |index| index + 1);
+    let theme = match theme {
+        None => 0,
+        Some(ThemeChoice::System) => 1,
+        Some(ThemeChoice::Dark) => 2,
+        Some(ThemeChoice::Light) => 3,
+    };
+    tab | (theme << 8)
+}
+
+pub fn panel_args(options: usize) -> impl Iterator<Item = String> {
+    let tab = (options & 0xff).checked_sub(1).and_then(|index| Tab::ALL.get(index));
+    let theme = match options >> 8 {
+        1 => Some(ThemeChoice::System),
+        2 => Some(ThemeChoice::Dark),
+        3 => Some(ThemeChoice::Light),
+        _ => None,
+    };
+    tab.map(|tab| format!("--tab={}", tab.key())).into_iter()
+        .chain(theme.map(|theme| format!("--theme={}", theme.as_str())))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm {
     None,
@@ -122,6 +148,11 @@ enum ProcCol {
 pub struct SysmonApp {
     shared: SharedState,
     winget: WingetHandle,
+    updates_only: bool,
+    package_search: String,
+    review_selection: bool,
+    selected_packages: HashSet<(String, String)>,
+    confirm_uninstall: bool,
     release_check: ReleaseCheck,
     tab: Tab,
     saved_tab: Tab,
@@ -134,6 +165,7 @@ pub struct SysmonApp {
     theme_applied: Option<ThemeChoice>,
     cpu_cores_view: bool,
     selected_gpu: Option<AdapterId>,
+    selected_disk: Option<u32>,
     proc_col: ProcCol,
     proc_desc: bool,
     proc_filter: String,
@@ -163,6 +195,11 @@ impl SysmonApp {
         Self {
             shared,
             winget: Default::default(),
+            updates_only: false,
+            package_search: String::new(),
+            review_selection: false,
+            selected_packages: HashSet::new(),
+            confirm_uninstall: false,
             release_check: ReleaseCheck::default(),
             tab,
             saved_tab: tab,
@@ -175,6 +212,7 @@ impl SysmonApp {
             theme_applied: None,
             cpu_cores_view: cores_view,
             selected_gpu: None,
+            selected_disk: None,
             proc_col: ProcCol::Cpu,
             proc_desc: true,
             proc_filter: String::new(),
@@ -359,7 +397,8 @@ fn sidebar(ui: &mut egui::Ui, current: &mut Tab, collapsed: &mut bool, release: 
 
             ui.add_space(design::HEADER_GAP);
             for tab in Tab::ALL {
-                if sidebar_button(ui, tab.icon(), tab.label(), compact, *current == tab, vec2(width, row_h)).clicked() {
+                let label = if tab == Tab::Updates { "Aplicativos" } else { tab.label() };
+                if sidebar_button(ui, tab.icon(), label, compact, *current == tab, vec2(width, row_h)).clicked() {
                     *current = tab;
                 }
             }
@@ -573,6 +612,18 @@ fn primary_button(ui: &mut egui::Ui, text: &str, color: Color32, enabled: bool) 
     )
 }
 
+fn search_field(ui: &mut egui::Ui, query: &mut String, hint: &'static str) {
+    let field = ui.add(egui::TextEdit::singleline(query)
+        .hint_text(hint)
+        .desired_width(design::SEARCH_WIDTH)
+        .margin(design::SEARCH_INSET));
+    ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(hint));
+    if !query.is_empty() && ui.button("Limpar busca").clicked() {
+        query.clear();
+        field.request_focus();
+    }
+}
+
 fn secondary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     ui.add_enabled(
         enabled,
@@ -583,8 +634,12 @@ fn secondary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Respo
 }
 
  fn checkbox(ui: &mut egui::Ui, checked: &mut bool, enabled: bool, label: &str) -> egui::Response {
+    checkbox_with_text(ui, checked, enabled, label, label)
+}
+
+fn checkbox_with_text(ui: &mut egui::Ui, checked: &mut bool, enabled: bool, label: &str, text: &str) -> egui::Response {
     let color = if enabled { pal().text } else { pal().text_off };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(16.5), color);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(16.5), color);
     let box_sz = 24.0;
     let size = vec2(box_sz + 12.0 + galley.size().x, box_sz + 6.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
@@ -678,12 +733,21 @@ fn paint_graph(p: &egui::Painter, rect: Rect, series: &[(&VecDeque<f32>, Color32
                 p.line_segment([*pt, pos2(pt.x, rect.bottom())], fill);
             }
         }
-        p.add(Shape::line(pts, Stroke::new(2.0, *color)));
+        draw_series(p, pts, *color, si != 0);
     }
     p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, pal().grid), StrokeKind::Inside);
 }
 
-  fn graph(
+fn draw_series(painter: &egui::Painter, points: Vec<egui::Pos2>, color: Color32, dashed: bool) {
+    let stroke = Stroke::new(2.0, color);
+    if dashed {
+        painter.extend(Shape::dashed_line(&points, stroke, 6.0, 4.0));
+    } else {
+        painter.add(Shape::line(points, stroke));
+    }
+}
+
+fn graph(
     ui: &mut egui::Ui,
     height: f32,
     series: &[(&VecDeque<f32>, Color32)],
@@ -692,7 +756,16 @@ fn paint_graph(p: &egui::Painter, rect: Rect, series: &[(&VecDeque<f32>, Color32
     labels: &[&str],
 ) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let axis = ui.text_style_height(&TextStyle::Small) + 2.0;
+    let plot = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - axis));
     let painter = ui.painter_at(rect);
+    let font = TextStyle::Small.resolve(ui.style());
+    let period = format!("≈ {} s atrás", HISTORY - 1);
+    painter.text(rect.left_bottom(), Align2::LEFT_BOTTOM, &period, font.clone(), pal().text_dim);
+    painter.text(rect.right_bottom(), Align2::RIGHT_BOTTOM, "Agora", font, pal().text_dim);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true,
+        format!("Histórico de {}. De {period} até agora.", labels.join(" e "))));
+    let rect = plot;
     paint_graph(&painter, rect, series, max);
     painter.text(
         pos2(rect.right() - 6.0, rect.top() + 4.0),
@@ -701,7 +774,7 @@ fn paint_graph(p: &egui::Painter, rect: Rect, series: &[(&VecDeque<f32>, Color32
         FontId::proportional(12.0),
         pal().text_off,
     );
-    if let Some(pos) = resp.hover_pos() {
+    if let Some(pos) = resp.hover_pos().filter(|pos| rect.contains(*pos)) {
         paint_hover(ui, &painter, rect, pos, series, max, unit, labels);
     }
 }
@@ -835,24 +908,16 @@ fn fmt_uptime(s: u64) -> String {
     }
 }
 
-fn disk_scale(h: &History) -> f32 {
-    let m = h.disk_read.iter().chain(h.disk_write.iter()).fold(0.0f32, |a, b| a.max(*b));
+fn disk_scale(read: &VecDeque<f32>, write: &VecDeque<f32>) -> f32 {
+    let m = read.iter().chain(write).fold(0.0f32, |a, b| a.max(*b));
     (m * 1.2).max(10.0)
 }
-
 
 impl SysmonApp {
     fn performance_tab(&mut self, ui: &mut egui::Ui) {
         let (snap, hist) = {
             let g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            let h = History {
-                cpu: g.hist.cpu.clone(),
-                ram: g.hist.ram.clone(),
-                gpu: g.hist.gpu.clone(),
-                disk_read: g.hist.disk_read.clone(),
-                disk_write: g.hist.disk_write.clone(),
-            };
-            (g.latest.clone(), h)
+            (g.latest.clone(), g.hist.clone())
         };
 
         let mut drilldown = None;
@@ -872,7 +937,7 @@ impl SysmonApp {
             if ram_card(ui, ram, &snap, &hist) {
                 drilldown = Some(ProcCol::Mem);
             }
-            disk_card(ui, disks, &snap, &hist);
+            disk_card(ui, disks, &snap, &hist, &mut self.selected_disk);
 
             let border = Stroke::new(design::BORDER, pal().chart_edge);
             let painter = ui.painter();
@@ -1025,18 +1090,63 @@ fn ram_card(ui: &mut egui::Ui, rect: Rect, s: &Snapshot, h: &History) -> bool {
     open_processes
 }
 
-fn disk_card(ui: &mut egui::Ui, rect: Rect, s: &Snapshot, h: &History) {
+fn disk_card(ui: &mut egui::Ui, rect: Rect, s: &Snapshot, h: &History, selection: &mut Option<u32>) {
     card(ui, rect, icons::HARD_DRIVE, "Discos", "", |ui, details| {
-        big_value(ui, format!("{:.1} / {:.1}", s.disk_read_mbs, s.disk_write_mbs));
-        ui.label(RichText::new("Leitura / gravação · MB/s").small().color(pal().text_dim));
+        if selection.is_some_and(|number| !s.physical_disks.iter().any(|disk| disk.number == number)) {
+            *selection = None;
+        }
+        let active = |selection: Option<u32>| s.physical_disks.iter().find(|disk| Some(disk.number) == selection);
+        if s.physical_disks.len() > 1 || selection.is_some() {
+            egui::ComboBox::from_id_salt("physical_disk")
+                .width((ui.available_width() - design::GAP).min(280.0))
+                .selected_text(active(*selection).map_or("Todos os discos", |disk| disk.label.as_str()))
+                .icon(|ui, rect, visuals, open| {
+                    let icon = if open { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
+                    icons::paint(ui, icon, rect.center(), design::ICON_SIZE, visuals.fg_stroke.color);
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(selection, None, "Todos os discos");
+                    for disk in &s.physical_disks {
+                        ui.selectable_value(selection, Some(disk.number), &disk.label);
+                    }
+                });
+        } else if let [disk] = s.physical_disks.as_slice() {
+            ui.label(RichText::new(&disk.label).color(pal().text_dim));
+        }
+
+        let ((read_rate, write_rate), read, write) = if let Some(disk) = active(*selection) {
+            let Some((rates, history)) = disk.rates.zip(h.physical_disks.get(&disk.number)) else {
+                ui.label(RichText::new("Medição indisponível para este disco.").color(pal().text_dim));
+                return;
+            };
+            (rates, &history.read, &history.write)
+        } else {
+            ((s.disk_read_mbs, s.disk_write_mbs), &h.disk_read, &h.disk_write)
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (label, rate, color, dashed) in [
+                ("Leitura", read_rate, pal().green, false),
+                ("Gravação", write_rate, pal().disk_write, true),
+            ] {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = design::GAP * 0.5;
+                        let (sample, _) = ui.allocate_exact_size(vec2(design::ICON_SIZE, design::ICON_SIZE), Sense::hover());
+                        draw_series(ui.painter(), vec![sample.left_center(), sample.right_center()], color, dashed);
+                        ui.label(RichText::new(label).small().color(pal().text_dim));
+                    });
+                    ui.label(RichText::new(format!("{rate:.1} MB/s")).monospace());
+                });
+            }
+        });
         let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
         let available_rows = ((ui.available_height() - design::MIN_GRAPH) / row_height).max(0.0) as usize;
         let drives = if details { s.disks.len().min(4).min(available_rows) } else { 0 };
         graph(
             ui,
             graph_height(ui, row_height * drives as f32),
-            &[(&h.disk_read, pal().green), (&h.disk_write, pal().disk_write)],
-            disk_scale(h),
+            &[(read, pal().green), (write, pal().disk_write)],
+            disk_scale(read, write),
             " MB/s",
             &["Leitura", "Gravação"],
         );
@@ -1116,50 +1226,46 @@ impl SysmonApp {
             }
             let total_procs: usize = all.iter().map(|p| p.count).sum();
 
-            let mut by_cpu = all.clone();
-            by_cpu.sort_by(|a, b| cmp_f(b.cpu, a.cpu));
-            let mut by_mem = all.clone();
-            by_mem.sort_by(|a, b| cmp_f(b.mem_mb, a.mem_mb));
-            let max_cpu = by_cpu.first().map(|p| p.cpu).unwrap_or(1.0).max(5.0);
-            let max_mem = by_mem.first().map(|p| p.mem_mb).unwrap_or(1.0).max(1.0);
-
-            ui.columns(2, |cols| {
-                let rows: Vec<_> = by_cpu
-                    .iter()
-                    .take(5)
-                    .map(|p| (p.name.clone(), p.cpu / max_cpu, format!("{:.1}%", p.cpu)))
-                    .collect();
-                top_card(&mut cols[0], "Maiores em CPU", icons::CPU, &rows);
-                let rows: Vec<_> = by_mem
-                    .iter()
-                    .take(5)
-                    .map(|p| (p.name.clone(), (p.mem_mb / max_mem) as f32, format!("{:.0} MB", p.mem_mb)))
-                    .collect();
-                top_card(&mut cols[1], "Maiores em memória", icons::MEMORY_STICK, &rows);
-            });
-            ui.add_space(12.0);
-
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Filtro").strong());
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.proc_filter)
-                        .hint_text("Digite parte do nome do processo")
-                        .desired_width(320.0)
-                        .margin(vec2(12.0, 8.0)),
-                );
-                if !self.proc_filter.is_empty() && secondary_button(ui, "Limpar", true).clicked() {
-                    self.proc_filter.clear();
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{total_procs} processos em execução")).color(pal().text_dim));
-                });
+            ui.horizontal_wrapped(|ui| {
+                search_field(ui, &mut self.proc_filter, "Buscar processos");
+                ui.label(RichText::new(format!("{total_procs} processos em execução")).color(pal().text_dim));
             });
             ui.add_space(6.0);
 
+            egui::CollapsingHeader::new("Maiores consumidores de CPU e memória")
+                .icon(disclosure_icon)
+                .show(ui, |ui| {
+                    let mut by_cpu = all.clone();
+                    by_cpu.sort_by(|a, b| cmp_f(b.cpu, a.cpu));
+                    let mut by_mem = all.clone();
+                    by_mem.sort_by(|a, b| cmp_f(b.mem_mb, a.mem_mb));
+                    let max_cpu = by_cpu.first().map(|p| p.cpu).unwrap_or(1.0).max(5.0);
+                    let max_mem = by_mem.first().map(|p| p.mem_mb).unwrap_or(1.0).max(1.0);
+
+                    ui.columns(2, |cols| {
+                        let rows: Vec<_> = by_cpu
+                            .iter()
+                            .take(5)
+                            .map(|p| (p.name.clone(), p.cpu / max_cpu, format!("{:.1}%", p.cpu)))
+                            .collect();
+                        top_card(&mut cols[0], "Maiores em CPU", icons::CPU, &rows);
+                        let rows: Vec<_> = by_mem
+                            .iter()
+                            .take(5)
+                            .map(|p| (p.name.clone(), (p.mem_mb / max_mem) as f32, format!("{:.0} MB", p.mem_mb)))
+                            .collect();
+                        top_card(&mut cols[1], "Maiores em memória", icons::MEMORY_STICK, &rows);
+                    });
+                });
+
             let mut list = all;
-            let f = self.proc_filter.to_lowercase();
+            let f = self.proc_filter.trim().to_lowercase();
             if !f.is_empty() {
                 list.retain(|p| p.name.to_lowercase().contains(&f));
+            }
+            if list.is_empty() {
+                ui.label("Nenhum processo corresponde à busca.");
+                return;
             }
             let desc = self.proc_desc;
             list.sort_by(|a, b| {
@@ -1176,25 +1282,31 @@ impl SysmonApp {
             let list_max_cpu = list.iter().map(|p| p.cpu).fold(5.0f32, f32::max);
             let list_max_mem = list.iter().map(|p| p.mem_mb).fold(1.0f64, f64::max);
 
+            ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, design::ROW_H, list.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
                 for i in range {
                     let p = &list[i];
-                    let (rect, _) = ui.allocate_exact_size(vec2(table_w, design::ROW_H), Sense::hover());
+                    let (rect, row) = ui.allocate_exact_size(vec2(table_w, design::ROW_H), Sense::hover());
                     let painter = ui.painter_at(rect);
                     if i % 2 == 1 {
                         painter.rect_filled(rect, CornerRadius::same(6), tint(pal().card_bg, pal().edge, 0.05));
                     }
                     let name_w = rect.width() - design::COL_CPU - design::COL_MEM - design::COL_INST;
-                    painter
-                        .with_clip_rect(Rect::from_min_size(rect.min, vec2(name_w - 8.0, rect.height())))
-                        .text(
-                            pos2(rect.left() + 12.0, rect.center().y),
-                            Align2::LEFT_CENTER,
-                            &p.name,
-                            FontId::proportional(design::ROW_FONT),
-                            pal().text,
-                        );
+                    row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!(
+                        "{}. CPU {:.1}%, memória {:.1} MB, instâncias: {}.", p.name, p.cpu, p.mem_mb, p.count
+                    )));
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        p.name.clone(), FontId::proportional(design::ROW_FONT), pal().text,
+                    );
+                    job.wrap.max_width = (name_w - 2.0 * design::CELL_INSET).max(1.0);
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let name = painter.layout_job(job);
+                    if name.elided {
+                        row.on_hover_text(&p.name);
+                    }
+                    painter.galley(pos2(rect.left() + design::CELL_INSET, rect.center().y - name.size().y / 2.0),
+                        name, pal().text);
                     let cpu_cell = Rect::from_min_size(
                         pos2(rect.left() + name_w, rect.top() + 4.0),
                         vec2(design::COL_CPU - 12.0, design::ROW_H - 8.0),
@@ -1282,125 +1394,264 @@ impl SysmonApp {
 
 impl SysmonApp {
     fn updates_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (status, packages, error, checked, current, report) = {
-            let s = self.winget.lock().unwrap_or_else(|e| e.into_inner());
-            (s.status, s.packages.clone(), s.error.clone(), s.checked, s.current.clone(), s.report.clone())
+        use egui_extras::{Column, TableBuilder};
+
+        let (mut status, packages, error, checked, current, report) = {
+            let state = self.winget.lock().unwrap_or_else(|e| e.into_inner());
+            (state.status, state.packages.clone(), state.error.clone(), state.checked,
+             state.current.clone(), state.report.clone())
         };
-        if !checked && status == Status::Idle && error.is_none() {
+        if !checked && status == Status::Idle {
             winget::check(&self.winget, ctx);
+            status = Status::Checking;
         }
         let busy = status != Status::Idle;
-        let accent = pal().text;
+        let available = packages.iter().filter(|package| package.updatable()).count();
+        let allowed = winget::uninstallable(&packages);
+        let enabled = !busy && !self.confirm_uninstall;
 
         page(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if primary_button(ui, "Verificar atualizações de aplicativos", accent, !busy).clicked() {
+                search_field(ui, &mut self.package_search, "Buscar aplicativos");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.updates_only, false, "Todos os instalados");
+                ui.selectable_value(&mut self.updates_only, true, format!("Com atualização ({available})"));
+            });
+            let query = self.package_search.trim().to_lowercase();
+            let visible: Vec<_> = packages.iter().filter(|package| {
+                (!self.updates_only || package.updatable())
+                    && (query.is_empty() || package.name.to_lowercase().contains(&query)
+                        || package.id.to_lowercase().contains(&query))
+            }).collect();
+
+            ui.horizontal_wrapped(|ui| {
+                if secondary_button(ui, "Recarregar lista", enabled).clicked() {
+                    self.selected_packages.clear();
                     winget::check(&self.winget, ctx);
                 }
-                if secondary_button(ui, "Atualizar tudo", !busy && !packages.is_empty()).clicked() {
+                if secondary_button(ui, "Atualizar tudo", enabled && available > 0).clicked() {
+                    self.selected_packages.clear();
                     winget::upgrade_all(&self.winget, ctx);
                 }
-                match status {
-                    Status::Checking => {
-                        loading_icon(ui);
-                        ui.label(RichText::new("Verificando...").size(16.0));
-                    }
-                    Status::Upgrading => {
-                        loading_icon(ui);
-                        ui.label(RichText::new(format!("Atualizando no terminal: {current}")).size(16.0));
-                    }
-                    Status::VerifyingUpgrade => {
-                        loading_icon(ui);
-                        ui.label("Verificando o resultado…");
-                    }
-                    Status::Idle if !packages.is_empty() && error.is_none() => {
-                        let summary = match packages.len() {
-                            1 => "1 atualização disponível".into(),
-                            count => format!("{count} atualizações disponíveis"),
-                        };
-                        ui.label(RichText::new(summary).strong().color(pal().text_dim));
-                    }
-                    Status::Idle => {}
-                }
             });
+            let selected = self.selected_packages.len();
+            if selected > 0 {
+                let shown = visible.iter().filter(|p| self.selected_packages.contains(&p.selection_key())).count();
+                let hidden = selected.saturating_sub(shown);
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(if hidden > 0 {
+                        format!("Selecionados: {selected} · Fora do filtro: {hidden}")
+                    } else {
+                        format!("Selecionados: {selected}")
+                    });
+                    if ui.button("Ver selecionados").clicked() { self.review_selection = true; }
+                    if ui.button("Limpar seleção").clicked() { self.selected_packages.clear(); }
+                    if ui.add_enabled(enabled && !self.selected_packages.is_empty(),
+                        egui::Button::new("Desinstalar selecionados")).clicked() {
+                        self.confirm_uninstall = true;
+                    }
+                });
+            }
+            let progress = match status {
+                Status::Idle => None,
+                Status::Checking => Some("Consultando os aplicativos instalados…".into()),
+                Status::Upgrading => Some(format!("Atualizando no terminal. Acompanhe o progresso lá. {current}")),
+                Status::Uninstalling => Some(format!("Desinstalando {current}…")),
+                Status::Verifying => Some("Conferindo o resultado no WinGet…".into()),
+            };
+            if let Some(progress) = progress {
+                ui.horizontal_wrapped(|ui| {
+                    loading_icon(ui);
+                    ui.label(progress);
+                });
+            }
             ui.add_space(8.0);
 
-            if status == Status::Upgrading {
-                banner(ui, |ui| {
-                    ui.label("Acompanhe no terminal. O resultado aparece aqui assim que ele fechar.");
-                });
+            if let Some(error) = &error {
+                banner(ui, |ui| { ui.label(error); });
                 ui.add_space(8.0);
             }
-            if let Some(e) = &error {
-                banner(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| { show_icon(ui, icons::INFO); ui.label(e); });
-                });
-                ui.add_space(8.0);
-            }
-
             if let Some(report) = &report {
-                show_upgrade_report(ui, &current, report);
+                if show_upgrade_report(ui, &current, report, enabled) {
+                    self.selected_packages.clear();
+                    winget::check(&self.winget, ctx);
+                }
             }
 
-            if packages.is_empty() && checked && error.is_none() && !busy && report.is_none() {
-                banner(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                        icons::paint(ui, icons::CIRCLE_CHECK, rect.center(), 20.0, pal().text);
-                        ui.label("O WinGet não encontrou atualizações pendentes.");
+            if visible.is_empty() {
+                if !busy && error.is_none() {
+                    ui.label(if !query.is_empty() {
+                        "Nenhum aplicativo corresponde à busca neste filtro."
+                    } else if self.updates_only {
+                        "Nenhuma atualização disponível."
+                    } else {
+                        "O WinGet não encontrou aplicativos instalados."
                     });
-                });
+                }
                 return;
             }
 
-            if packages.is_empty() {
-                return;
+            let action_width = ui.painter().layout_no_wrap("Atualizar".into(),
+                TextStyle::Button.resolve(ui.style()), pal().text).size().x
+                + 2.0 * ui.spacing().button_padding.x + design::GAP;
+            let narrow = ui.available_width() < 600.0 + action_width;
+            let mut table = TableBuilder::new(ui)
+                .striped(true)
+                .cell_layout(Layout::left_to_right(Align::Center))
+                .column(Column::exact(36.0))
+                .column(Column::remainder().clip(true))
+                .column(Column::exact(106.0).clip(true))
+                .column(Column::exact(92.0).clip(true));
+            if !narrow {
+                table = table.column(Column::exact(78.0).clip(true));
             }
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                section(ui, icons::DOWNLOAD, "Atualizações disponíveis", "Passe o mouse sobre o nome para ver o ID do pacote.", |ui| {
-                    egui::Grid::new("pkgs").num_columns(5).spacing([32.0, 14.0]).show(ui, |ui| {
-                        for h in ["Nome", "Versão", "Disponível", "Origem", ""] {
-                            ui.label(RichText::new(h).small().strong().color(pal().text_dim));
-                        }
-                        ui.end_row();
-                        for p in &packages {
-                            ui.label(RichText::new(&p.name).strong().size(16.0)).on_hover_text(&p.id);
-                            ui.label(&p.version);
-                            ui.label(RichText::new(&p.available).strong());
-                            ui.label(RichText::new(&p.source).color(pal().text_dim));
-                            if primary_button(ui, "Atualizar", accent, !busy).clicked() {
-                                winget::upgrade_one(&self.winget, ctx, p.clone());
+            table.column(Column::exact(action_width))
+                .header(28.0, |mut row| {
+                    for label in ["", "Aplicativo", "Instalada", "Disponível"] {
+                        row.col(|ui| { ui.strong(label); });
+                    }
+                    if !narrow {
+                        row.col(|ui| { ui.strong("Origem"); });
+                    }
+                    row.col(|_| {});
+                })
+                .body(|body| {
+                    body.rows(34.0, visible.len(), |mut row| {
+                        let package = visible[row.index()];
+                        let key = package.selection_key();
+                        row.col(|ui| {
+                            let mut selected = self.selected_packages.contains(&key);
+                            let eligible = allowed[&key];
+                            let response = checkbox_with_text(
+                                ui, &mut selected, enabled && eligible,
+                                &format!("Selecionar {} para desinstalar", package.name), "",
+                            );
+                            if response.changed() {
+                                if selected {
+                                    self.selected_packages.insert(key.clone());
+                                } else {
+                                    self.selected_packages.remove(&key);
+                                }
                             }
-                            ui.end_row();
+                            if !eligible {
+                                response.on_hover_text("O WinGet não identificou este aplicativo de forma única.");
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.add(egui::Label::new(&package.name).truncate())
+                                .on_hover_text(format!("{}\n{}", package.name, package.id));
+                        });
+                        for raw in [&package.version, &package.available] {
+                            let value = if raw.eq_ignore_ascii_case("unknown") { "Desconhecida" } else { raw };
+                            row.col(|ui| {
+                                ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                            });
                         }
+                        if !narrow {
+                            row.col(|ui| {
+                                ui.add(egui::Label::new(&package.source).truncate()).on_hover_text(&package.source);
+                            });
+                        }
+                        row.col(|ui| {
+                            if package.updatable() && ui.add_enabled(enabled && winget::can_upgrade(package),
+                                egui::Button::new("Atualizar")).clicked()
+                            {
+                                self.selected_packages.clear();
+                                winget::upgrade_one(&self.winget, ctx, package.clone());
+                            }
+                        });
                     });
                 });
-            });
         });
+
+        if self.review_selection {
+            let modal = egui::Modal::new(egui::Id::unique("review_selection")).show(ctx, |ui| {
+                ui.set_width(390.0);
+                ui.heading("Aplicativos selecionados");
+                egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
+                    for package in &packages {
+                        let key = package.selection_key();
+                        if self.selected_packages.contains(&key) {
+                            let mut checked = true;
+                            ui.horizontal(|ui| {
+                                if checkbox_with_text(ui, &mut checked, true, &package.name, "").changed() {
+                                    self.selected_packages.remove(&key);
+                                }
+                                ui.add(egui::Label::new(&package.name).wrap());
+                            });
+                        }
+                    }
+                });
+                ui.button("Voltar à lista").clicked()
+            });
+            if modal.inner || modal.should_close() || self.selected_packages.is_empty() {
+                self.review_selection = false;
+            }
+        }
+        if self.confirm_uninstall {
+            let targets: Vec<_> = packages.iter().filter(|p| self.selected_packages.contains(&p.selection_key())).collect();
+            let modal = egui::Modal::new(egui::Id::unique("uninstall_packages")).show(ctx, |ui| {
+                ui.set_width(390.0);
+                ui.heading(if targets.len() == 1 {
+                    "Desinstalar 1 aplicativo?".to_owned()
+                } else {
+                    format!("Desinstalar {} aplicativos?", targets.len())
+                });
+                egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                    for package in &targets {
+                        ui.label(&package.name);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let cancel = ui.button("Cancelar").clicked();
+                    let confirm = ui.add_enabled(!busy && !targets.is_empty(),
+                        egui::Button::new("Desinstalar")).clicked();
+                    (cancel, confirm)
+                }).inner
+            });
+            if modal.inner.1 {
+                self.confirm_uninstall = false;
+                self.selected_packages.clear();
+                winget::uninstall(&self.winget, ctx, targets.into_iter().cloned().collect());
+            } else if modal.inner.0 || modal.should_close() {
+                self.confirm_uninstall = false;
+            }
+        }
     }
 }
 
-fn show_upgrade_report(ui: &mut egui::Ui, target: &str, report: &winget::UpgradeReport) {
+
+fn disclosure_icon(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
+    let icon = if openness >= 0.5 { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+    icons::paint(ui, icon, response.rect.center(), design::ICON_SIZE, pal().text);
+}
+
+fn show_upgrade_report(ui: &mut egui::Ui, target: &str, report: &winget::UpgradeReport, enabled: bool) -> bool {
+    let mut reload = false;
     let needs_attention = report.warning.is_some() || !report.pending.is_empty() || !report.unconfirmed.is_empty();
+    let (complete, pending) = if report.uninstall { ("Removido", "Ainda instalado") }
+        else { ("Atualizado", "Atualização pendente") };
     banner(ui, |ui| {
         icon_label(ui, if needs_attention { icons::INFO } else { icons::CIRCLE_CHECK }, &format!("Resultado · {target}"), 16.0);
         ui.label(format!(
-            "Concluídas: {}  ·  Pendentes: {}  ·  Sem confirmação: {}",
-            report.completed.len(), report.pending.len(), report.unconfirmed.len(),
+            "{}: {}  ·  {}: {}  ·  Sem confirmação: {}",
+            complete, report.completed.len(), pending, report.pending.len(), report.unconfirmed.len(),
         ));
         if let Some(warning) = &report.warning {
             ui.label(warning);
         }
+        if report.uninstall && needs_attention {
+            reload = ui.add_enabled(enabled, egui::Button::new("Recarregar lista")).clicked();
+        }
         egui::CollapsingHeader::new("Ver por aplicativo")
-            .icon(|ui, openness, response| {
-                let icon = if openness >= 0.5 { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                icons::paint(ui, icon, response.rect.center(), design::ICON_SIZE, pal().text);
-            })
+            .icon(disclosure_icon)
             .show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("upgrade_report").max_height(120.0).show(ui, |ui| {
                 for (label, names) in [
-                    ("Concluída", &report.completed),
-                    ("Pendente", &report.pending),
+                    (complete, &report.completed),
+                    (pending, &report.pending),
                     ("Sem confirmação", &report.unconfirmed),
                 ] {
                     for name in names {
@@ -1411,6 +1662,7 @@ fn show_upgrade_report(ui: &mut egui::Ui, target: &str, report: &winget::Upgrade
         });
     });
     ui.add_space(8.0);
+    reload
 }
 
 
@@ -1538,26 +1790,6 @@ impl SysmonApp {
                 return;
             }
 
-            if self.elevated {
-                ui.label(RichText::new("Executando como administrador: todos os itens estão disponíveis.").color(pal().text_dim));
-            } else {
-                banner(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        show_icon(ui, icons::INFO);
-                        ui.label(
-                            RichText::new("Sem privilégios de administrador: os itens marcados como \"administrador\" estão desativados.")
-                                .color(pal().text),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if secondary_button(ui, "Reabrir como administrador", true).clicked()
-                                && sysutil::relaunch_elevated("--window --tab=limpeza")
-                            {
-                                std::process::exit(0);
-                            }
-                        });
-                    });
-                });
-            }
             if let Some(r) = &report {
                 ui.add_space(6.0);
                 banner(ui, |ui| {
@@ -1573,22 +1805,27 @@ impl SysmonApp {
                     "Arquivos temporários e caches",
                     "Categorias fixas e conhecidas. Use \"Analisar\" para ver quanto cada uma ocupa.",
                     |ui| {
-                        for i in 0..self.cats.len() {
-                            let cat = &self.cats[i];
+                        let mut restricted_heading = false;
+                        let mut categories: Vec<_> = self.cats.iter().enumerate().collect();
+                        categories.sort_by_key(|(_, cat)| cat.needs_admin);
+                        for (i, cat) in categories {
                             let disabled = cat.needs_admin && !self.elevated;
-                            ui.horizontal(|ui| {
-                                let resp = checkbox(ui, &mut self.selected[i], !busy && !disabled, cat.name);
-                                if disabled {
-                                    resp.on_hover_text("Requer administrador: use \"Reabrir como administrador\".");
-                                }
-                                if cat.needs_admin {
-                                    ui.label(RichText::new("administrador").small().strong().color(pal().text_dim));
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if disabled {
-                                        ui.label(RichText::new("requer administrador").small().color(pal().text_dim));
-                                        return;
+                            if cat.needs_admin && !restricted_heading {
+                                restricted_heading = true;
+                                ui.separator();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.strong("Categorias de administrador");
+                                    if disabled && ui.add_enabled(!busy, egui::Button::new("Reabrir como administrador")).clicked()
+                                        && sysutil::relaunch_elevated("--panel --replace-panel --tab=limpeza")
+                                    {
+                                        std::process::exit(0);
                                     }
+                                });
+                            }
+                            ui.horizontal(|ui| {
+                                checkbox(ui, &mut self.selected[i], !busy && !disabled, cat.name);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if disabled { return; }
                                     match results.get(cat.id) {
                                         Some(r) => {
                                             let unit = if cat.id == "recycle" { "itens" } else { "arquivos" };
@@ -1714,5 +1951,150 @@ impl SysmonApp {
                 );
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disk::DiskActivity;
+
+    fn has_fitted_text(output: &egui::FullOutput, label: &str) -> bool {
+        fn fits(shape: &Shape, clip: Rect, label: &str) -> bool {
+            match shape {
+                Shape::Text(text) => !text.galley.elided && text.galley.job.text == label
+                    && clip.expand(1.0).contains_rect(text.visual_bounding_rect()),
+                Shape::Vec(shapes) => shapes.iter().any(|shape| fits(shape, clip, label)),
+                _ => false,
+            }
+        }
+        output.shapes.iter().any(|entry| fits(&entry.shape, entry.clip_rect, label))
+    }
+
+    #[test]
+    fn process_search_exposes_visible_rows_and_recovers_from_no_matches() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = SysmonApp::new(Default::default(), None, None);
+        let long_name = "processo-com-um-nome-que-excede-a-largura-da-coluna-".repeat(3);
+        app.shared.lock().unwrap().processes = (0..80).map(|i| ProcInfo {
+            name: format!("{long_name}{i:02}"),
+            cpu: 1.0,
+            mem_mb: 4.0,
+            count: 2,
+        }).collect();
+        let size = design::MIN_WINDOW;
+        let render = |app: &mut SysmonApp| ctx.run_ui(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+            ..Default::default()
+        }, |ui| app.processes_tab(ui));
+        app.proc_filter = "  PrOcEsSo  ".into();
+        let mut output = render(&mut app);
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Buscar processos")));
+        let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, node)| {
+            node.value().filter(|value| value.starts_with(&long_name) && value.ends_with("instâncias: 2."))?;
+            node.bounds()
+        }).collect();
+        assert!(rows.len() > 5 && rows.len() < 80);
+        let last = rows.iter().map(|rect| rect.y1).reduce(f64::max).unwrap();
+        assert!(last >= f64::from(size[1] - f32::from(design::PAGE_PAD) - design::ROW_H));
+
+        app.proc_filter = "sem correspondência".into();
+        let mut output = render(&mut app);
+        output.textures_delta.clear();
+        assert!(has_fitted_text(&output, "Nenhum processo corresponde à busca."));
+        assert!(has_fitted_text(&output, "Limpar busca"));
+    }
+
+    #[test]
+    fn preserves_existing_panel_arguments_across_the_tray_request() {
+        let args = ["--window".to_owned(), "--tab=atualizacoes".into(), "--theme=light".into()];
+        assert_eq!(panel_args(panel_options(&args)).collect::<Vec<_>>(),
+            ["--tab=atualizacoes", "--theme=claro"]);
+        assert_eq!(panel_args(usize::MAX).count(), 0);
+    }
+
+    #[test]
+    fn package_and_disk_controls_fit_in_dark_and_light() {
+        for theme in [Theme::Dark, Theme::Light] {
+            for size in [design::MIN_WINDOW, [1440.0, 900.0]] {
+                let ctx = egui::Context::default();
+                egui_extras::install_image_loaders(&ctx);
+                design::install_fonts(&ctx);
+                ctx.set_theme(theme);
+                LIGHT_MODE.store(theme == Theme::Light, Ordering::Relaxed);
+                apply_style(&ctx, theme);
+                let input = || egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size.into())),
+                    ..Default::default()
+                };
+                let mut app = SysmonApp::new(Default::default(), None, None);
+                app.sidebar_collapsed = false;
+                let mut tab = Tab::Updates;
+                {
+                    let mut state = app.winget.lock().unwrap();
+                    state.checked = true;
+                    state.packages.push(winget::Package {
+                        name: "Aplicativo de teste".into(),
+                        id: "Vendor.App".into(),
+                        version: "Unknown".into(),
+                        available: "2.0".into(),
+                        source: "winget".into(),
+                    });
+                }
+                let hidden = winget::Package {
+                    name: "Outro programa".into(), id: "Vendor.Other".into(), ..Default::default()
+                };
+                app.selected_packages.insert(hidden.selection_key());
+                app.winget.lock().unwrap().packages.push(hidden);
+                app.package_search = "vEnDoR.aPP".into();
+                app.updates_only = true;
+                let mut draw_packages = |ui: &mut egui::Ui| {
+                    sidebar(ui, &mut tab, &mut app.sidebar_collapsed, &mut app.release_check);
+                    topbar(ui, tab, &mut app.theme_choice);
+                    app.updates_tab(ui, &ctx);
+                };
+                ctx.run_ui(input(), &mut draw_packages).textures_delta.clear();
+                let mut output = ctx.run_ui(input(), &mut draw_packages);
+                output.textures_delta.clear();
+                for label in ["Gerenciador de pacotes", "Aplicativos", "Todos os instalados", "Desinstalar selecionados",
+                    "Aplicativo de teste", "Desconhecida", "Atualizar", "Ver selecionados", "Limpar seleção",
+                    "Selecionados: 1 · Fora do filtro: 1"] {
+                    assert!(has_fitted_text(&output, label), "{theme:?} {size:?}: {label}");
+                }
+
+                assert!(!has_fitted_text(&output, "Outro programa"));
+                app.review_selection = true;
+                let mut review = |ui: &mut egui::Ui| app.updates_tab(ui, &ctx);
+                ctx.run_ui(input(), &mut review).textures_delta.clear();
+                let output = ctx.run_ui(input(), &mut review);
+                assert!(has_fitted_text(&output, "Outro programa"));
+                assert_eq!(app.selected_packages.len(), 1);
+
+                let mut data = app.shared.lock().unwrap();
+                let snap = Snapshot {
+                    physical_disks: (0..2).map(|number| DiskActivity {
+                        number, label: format!("Disco {number}"), rates: Some((4.0, 8.0)),
+                    }).collect(),
+                    ..Default::default()
+                };
+                data.hist.push_snapshot(&snap);
+                data.latest = snap;
+                drop(data);
+                app.selected_disk = Some(1);
+                tab = Tab::Performance;
+                let mut output = ctx.run_ui(input(), |ui| {
+                    sidebar(ui, &mut tab, &mut app.sidebar_collapsed, &mut app.release_check);
+                    topbar(ui, tab, &mut app.theme_choice);
+                    app.performance_tab(ui);
+                });
+                output.textures_delta.clear();
+                for label in ["Disco 1", "Leitura", "Gravação", "4.0 MB/s", "8.0 MB/s", "≈ 59 s atrás", "Agora"] {
+                    assert!(has_fitted_text(&output, label), "{theme:?} {size:?}: {label}");
+                }
+            }
+        }
     }
 }

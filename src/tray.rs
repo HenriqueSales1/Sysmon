@@ -12,7 +12,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
+    AllowSetForegroundWindow, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+    GetWindowThreadProcessId,
     GetWindowLongPtrW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenu,
     TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, HICON, ICONINFO, IDI_APPLICATION,
@@ -20,9 +21,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
-
-#[cfg(debug_assertions)]
-use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
 use crate::collector::{self, Snapshot};
 use crate::shared::{Shared, SharedState};
@@ -32,6 +30,8 @@ const MAX_TIP: usize = 127;
 
 const TRAY_ICON_ID: u32 = 1;
 const WM_TRAY_ICON: u32 = WM_APP + 1;
+const WM_OPEN_PANEL: u32 = WM_APP + 2;
+const TRAY_CLASS: &str = "SysmonTrayWindowClass";
 const TIMER_TOOLTIP: usize = 2;
 const TOOLTIP_INTERVAL_MS: u32 = 2000;
 const TIMER_RETRY_ADD: usize = 1;
@@ -206,7 +206,7 @@ fn create_hicon() -> HICON {
     }
 }
 
-  fn open_window(window: &mut Option<Child>) {
+fn open_window(window: &mut Option<Child>, options: usize) {
     if focus_window() {
         return;
     }
@@ -215,12 +215,33 @@ fn create_hicon() -> HICON {
             return;
         }
     }
-    match std::env::current_exe().and_then(|exe| Command::new(exe).arg("--window").spawn()) {
-        Ok(child) => *window = Some(child),
+    match std::env::current_exe().and_then(|exe| {
+        Command::new(exe).arg("--panel").args(crate::ui::panel_args(options)).spawn()
+    }) {
+        Ok(child) => {
+            unsafe { AllowSetForegroundWindow(child.id()) };
+            *window = Some(child);
+        }
         Err(_e) => {
             #[cfg(debug_assertions)]
             eprintln!("[tray] não foi possível abrir a janela: {_e}");
         }
+    }
+}
+
+pub fn request_open(options: usize) -> bool {
+    let class = wide(TRAY_CLASS);
+    unsafe {
+        let hwnd = FindWindowW(class.as_ptr(), std::ptr::null());
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 {
+            AllowSetForegroundWindow(pid);
+        }
+        PostMessageW(hwnd, WM_OPEN_PANEL, options, 0) != 0
     }
 }
 
@@ -441,8 +462,12 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_TRAY_ICON => {
             if command == IDM_OPEN {
-                open_window(&mut state.window);
+                open_window(&mut state.window, 0);
             }
+            0
+        }
+        WM_OPEN_PANEL => {
+            open_window(&mut state.window, wparam);
             0
         }
         WM_DESTROY => {
@@ -460,8 +485,8 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
-pub fn run() -> std::io::Result<()> {
-    let class_name = wide("SysmonTrayWindowClass");
+pub fn run(open: Option<usize>) -> std::io::Result<()> {
+    let class_name = wide(TRAY_CLASS);
     let taskbar_msg_name = wide("TaskbarCreated");
 
     let shared: SharedState = Arc::new(Mutex::new(Shared::default()));
@@ -526,7 +551,10 @@ pub fn run() -> std::io::Result<()> {
         hwnd
     };
 
-    collector::spawn(shared, Duration::from_millis(TOOLTIP_INTERVAL_MS.into()), |_| {});
+    collector::spawn(shared, Duration::from_millis(TOOLTIP_INTERVAL_MS.into()), false, |_| {});
+    if let Some(options) = open {
+        open_window(&mut state.borrow_mut().window, options);
+    }
 
     unsafe {
         let mut msg: MSG = std::mem::zeroed();

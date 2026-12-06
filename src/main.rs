@@ -2,8 +2,10 @@
 
 mod cleaner;
 mod collector;
+mod disk;
 mod gpu;
 mod icons;
+mod pdh;
 mod release_check;
 mod settings;
 mod shared;
@@ -20,18 +22,40 @@ use eframe::egui;
 use winit::platform::windows::{IconExtWindows, WindowExtWindows};
 
 pub const WINDOW_TITLE: &str = "Sysmon";
+const WINDOW_LOCK: &str = r"Local\Sysmon.Window.InUse";
+const TRAY_LOCK: &str = r"Local\Sysmon.Tray.SingleInstance";
 
-   fn main() -> eframe::Result {
-    if std::env::args().any(|a| a == "--window") {
-        let (_window_lock, _) = tray::named_lock(r"Local\Sysmon.Window.InUse").map_err(app_error)?;
-        return run_window();
-    }
-    let (_tray_lock, already_running) =
-        tray::named_lock(r"Local\Sysmon.Tray.SingleInstance").map_err(app_error)?;
-    if already_running {
+fn main() -> eframe::Result {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--panel") {
+        let replace = args.iter().any(|arg| arg == "--replace-panel");
+        for _ in 0..if replace { 30 } else { 1 } {
+            let (lock, already_running) = tray::named_lock(WINDOW_LOCK).map_err(app_error)?;
+            if !already_running {
+                return run_window();
+            }
+            drop(lock);
+            if replace {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         return Ok(());
     }
-    tray::run().map_err(app_error)
+    let open = args.iter().any(|arg| arg == "--window").then(|| ui::panel_options(&args));
+    for _ in 0..30 {
+        let (lock, already_running) = tray::named_lock(TRAY_LOCK).map_err(app_error)?;
+        if !already_running {
+            return tray::run(open).map_err(app_error);
+        }
+        drop(lock);
+        if open.is_none_or(tray::request_open) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(app_error(std::io::Error::new(
+        std::io::ErrorKind::TimedOut, "A bandeja do Sysmon não respondeu.",
+    )))
 }
 
 fn app_error(error: std::io::Error) -> eframe::Error {
@@ -46,7 +70,7 @@ fn run_window() -> eframe::Result {
 
     {
         let ctx = ctx.clone();
-        collector::spawn(state.clone(), Duration::from_secs(1), move |_| ctx.request_repaint());
+        collector::spawn(state.clone(), Duration::from_secs(1), true, move |_| ctx.request_repaint());
     }
 
     let start_tab = std::env::args().find_map(|a| a.strip_prefix("--tab=").map(str::to_string));

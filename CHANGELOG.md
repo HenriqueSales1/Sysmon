@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.3
+
+- **Aplicativos.** O Gerenciador de pacotes lista os aplicativos reconhecidos pelo WinGet, permite buscar por nome ou ID e atualizar um ou todos. Antes de desinstalar, é possível revisar a seleção de todos os filtros. O relatório detalha falhas por aplicativo.
+- **Desempenho.** O gráfico de discos pode mostrar a atividade total ou a de cada disco físico. Leitura e gravação têm legendas e traços próprios. Os gráficos indicam o período exibido.
+- **Processos.** A busca e a tabela aparecem primeiro. Os rankings de CPU e memória podem ser expandidos.
+- **Limpeza.** As categorias que exigem elevação ficam agrupadas com a ação de reabrir como administrador.
+- **Bandeja.** Abrir pelos atalhos da Área de Trabalho ou do menu Iniciar garante a bandeja ativa. Feche o painel pelo **X** e reabra pelo ícone.
+- **Versões do Sysmon.** O botão **Baixar nova versão** abre a página da versão no navegador padrão do Windows.
+
 ## v0.1.2
 
 ### Correções

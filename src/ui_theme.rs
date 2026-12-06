@@ -1,4 +1,4 @@
-use eframe::egui::{pos2, vec2, Color32, Mesh, Painter, Rect, Shape};
+use eframe::egui::{pos2, vec2, Color32, Margin, Mesh, Painter, Rect, Shape};
 
 pub const MIN_WINDOW: [f32; 2] = [900.0, 620.0];
 pub const DEFAULT_WINDOW: [f32; 2] = [1120.0, 760.0];
@@ -11,7 +11,7 @@ pub const CONTROL_RADIUS: u8 = 6;
 pub const ICON_SIZE: f32 = 17.0;
 pub const SIDEBAR_PAD: i8 = 9;
 pub const SIDEBAR_COMPACT: f32 = 40.0;
-pub const SIDEBAR_EXPANDED: f32 = 152.0;
+pub const SIDEBAR_EXPANDED: f32 = 193.0;
 pub const SIDEBAR_ROW_HEIGHT: f32 = 39.0;
 pub const SIDEBAR_ICON_BUTTON: f32 = 34.0;
 pub const SIDEBAR_ROW_GAP: f32 = 5.0;
@@ -26,6 +26,9 @@ pub const BORDER: f32 = 1.0;
 pub const MIN_GRAPH: f32 = 42.0;
 pub const STATS_HEIGHT: f32 = 48.0;
 pub const CORE_ROW: f32 = 24.0;
+pub const SEARCH_WIDTH: f32 = 260.0;
+pub const SEARCH_INSET: Margin = Margin::symmetric(12, 8);
+pub const CELL_INSET: f32 = 12.0;
 pub const ROW_H: f32 = 32.0;
 pub const COL_CPU: f32 = 160.0;
 pub const COL_MEM: f32 = 188.0;

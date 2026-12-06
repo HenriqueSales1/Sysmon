@@ -24,14 +24,14 @@ Abra **Sysmon** pelo menu Iniciar para acessar o painel. Se compilou o projeto, 
 .\target\release\sysmon.exe --window
 ~~~
 
-Ao executar `sysmon.exe` sem argumentos, o Sysmon inicia na bandeja do Windows, perto do relógio ou entre os ícones ocultos. Dê um duplo clique no ícone ou escolha **Abrir** no menu do botão direito. Para encerrar o aplicativo, escolha **Sair** no mesmo menu.
+Ao executar `sysmon.exe` sem argumentos, o Sysmon inicia na bandeja do Windows, perto do relógio ou entre os ícones ocultos. O **X** fecha o painel e mantém o Sysmon na bandeja. Dê um duplo clique no ícone ou escolha **Abrir** no menu do botão direito para voltar ao painel. Para encerrar o aplicativo, escolha **Sair** no mesmo menu.
 
 ## Recursos
 
-- **Desempenho** — gráficos de CPU, memória, GPU e disco. Escolha a GPU se houver mais de uma. As métricas dependem do driver. A temperatura usa NVML em placas NVIDIA compatíveis.
+- **Desempenho** — gráficos de CPU, memória, GPU e disco. Alterne entre GPUs ou entre discos físicos quando houver mais de um. As métricas de GPU dependem do driver. A temperatura usa NVML em placas NVIDIA compatíveis.
 - **Processos** — encontre quem mais usa CPU ou memória e filtre pelo nome.
+- **Aplicativos** — abre o Gerenciador de pacotes. Busque por nome ou ID e filtre os aplicativos com atualização disponível para atualizar um ou todos. Para desinstalar, revise os selecionados, inclusive os que ficaram fora do filtro, e confirme pelos nomes.
 - **Limpeza** — confira quanto espaço pode liberar antes de apagar temporários e caches. Você pode mover possíveis sobras de aplicativos para a Lixeira. Algumas ações exigem permissão de administrador.
-- **Atualizações** — com o WinGet, atualize aplicativos individualmente ou em lote e veja o resultado no Sysmon.
 
 ## Testes (Tests)
 

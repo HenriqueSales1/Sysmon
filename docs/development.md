@@ -12,7 +12,7 @@ cargo fmt
 cargo clippy --all-targets
 cargo test
 cargo run                                   # bandeja
-cargo run -- --window                       # janela direto
+cargo run -- --window                       # painel e bandeja
 cargo run -- --window --tab=limpeza --theme=claro
 cargo build --release                       # target\release\sysmon.exe
 ```

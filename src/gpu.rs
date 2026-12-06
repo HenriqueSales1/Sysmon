@@ -1,9 +1,7 @@
  use std::collections::HashMap;
-use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
 use nvml_wrapper::{enum_wrappers::device::TemperatureSensor, Nvml};
-use windows::core::PCWSTR;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
@@ -13,11 +11,7 @@ use windows_sys::Wdk::Graphics::Direct3D::{
     KMTQAITYPE_ADAPTERADDRESS,
 };
 use windows_sys::Win32::Foundation::LUID;
-use windows_sys::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-    PdhOpenQueryW, PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W,
-    PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
-};
+use windows_sys::Win32::System::Performance::PDH_HCOUNTER;
 
 const GIB: f64 = (1u64 << 30) as f64;
 const NVIDIA: u32 = 0x10de;
@@ -217,7 +211,7 @@ fn merge_nvidia_render_aliases(adapters: &mut Vec<Adapter>) {
 }
 
 struct Counters {
-    query: PDH_HQUERY,
+    query: crate::pdh::Query,
     engine: PDH_HCOUNTER,
     dedicated: PDH_HCOUNTER,
     shared: PDH_HCOUNTER,
@@ -225,83 +219,24 @@ struct Counters {
 
 impl Counters {
     fn new() -> Option<Self> {
-        let mut query = null_mut();
-        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 {
-            return None;
-        }
+        let query = crate::pdh::Query::new()?;
         let result = Self {
+            engine: query.add(r"\GPU Engine(*)\Utilization Percentage"),
+            dedicated: query.add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
+            shared: query.add(r"\GPU Adapter Memory(*)\Shared Usage"),
             query,
-            engine: Self::add(query, r"\GPU Engine(*)\Utilization Percentage"),
-            dedicated: Self::add(query, r"\GPU Adapter Memory(*)\Dedicated Usage"),
-            shared: Self::add(query, r"\GPU Adapter Memory(*)\Shared Usage"),
         };
-        unsafe { PdhCollectQueryData(query) };
+        result.query.collect();
         Some(result)
-    }
-
-    fn add(query: PDH_HQUERY, path: &str) -> PDH_HCOUNTER {
-        let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-        let mut counter = null_mut();
-        if unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) } == 0 {
-            counter
-        } else {
-            null_mut()
-        }
-    }
-}
-
-impl Drop for Counters {
-    fn drop(&mut self) {
-        unsafe { PdhCloseQuery(self.query) };
     }
 }
 
 fn visit_counter(counter: PDH_HCOUNTER, mut visit: impl FnMut(&str, f64)) {
-    if counter.is_null() {
-        return;
-    }
-    let mut bytes = 0;
-    let mut count = 0;
-    let mut status = unsafe {
-        PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, null_mut())
-    };
-    for _ in 0..3 {
-        if status != PDH_MORE_DATA || bytes == 0 || bytes > 16 * 1024 * 1024 {
-            return;
+    crate::pdh::visit(counter, |name, value| {
+        if let Some(value) = value {
+            visit(name, value);
         }
-        let mut buffer = vec![
-            PDH_FMT_COUNTERVALUE_ITEM_W::default();
-            (bytes as usize)
-                .div_ceil(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())
-        ];
-        status = unsafe {
-            PdhGetFormattedCounterArrayW(
-                counter,
-                PDH_FMT_DOUBLE,
-                &mut bytes,
-                &mut count,
-                buffer.as_mut_ptr(),
-            )
-        };
-        if status == 0 {
-            for item in buffer.iter().take(count as usize) {
-                if !matches!(
-                    item.FmtValue.CStatus,
-                    PDH_CSTATUS_NEW_DATA | PDH_CSTATUS_VALID_DATA
-                ) || item.szName.is_null()
-                {
-                    continue;
-                }
-                if let Ok(name) = unsafe { PCWSTR(item.szName).to_string() } {
-                    let value = unsafe { item.FmtValue.Anonymous.doubleValue };
-                    if value.is_finite() && value >= 0.0 {
-                        visit(&name, value);
-                    }
-                }
-            }
-            return;
-        }
-    }
+    });
 }
 
 fn parse_instance(name: &str) -> Option<(AdapterId, u32, Option<u32>)> {
@@ -381,7 +316,7 @@ impl GpuMonitor {
         }
         let mut measurements = Measurements::default();
         if let Some(counters) = &self.counters {
-            if unsafe { PdhCollectQueryData(counters.query) } == 0 {
+            if counters.query.collect() {
                 visit_counter(counters.engine, |name, value| {
                     measurements.add_engine(name, value)
                 });
