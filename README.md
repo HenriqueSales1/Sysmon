@@ -1,14 +1,11 @@
 <p align="center">
-  <img src="assets/icons/sysmon.png" alt="Ícone do Sysmon" width="180">
+  <img src="assets/icons/sysmon.png" alt="Ícone do Sysmon" width="90">
 </p>
 
 <h1 align="center">Sysmon</h1>
 
 <p align="center">
   <a href="https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml"><img src="https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml/badge.svg" alt="Status da integração contínua"></a>
-  <a href="https://github.com/HenriqueSales1/Sysmon/releases/latest"><img src="https://img.shields.io/github/v/release/HenriqueSales1/Sysmon?label=vers%C3%A3o" alt="Versão mais recente"></a>
-  <a href="https://github.com/HenriqueSales1/Sysmon/releases"><img src="https://img.shields.io/github/downloads/HenriqueSales1/Sysmon/total?label=downloads" alt="Total de downloads"></a>
-  <a href="https://github.com/HenriqueSales1/Sysmon/stargazers"><img src="https://img.shields.io/github/stars/HenriqueSales1/Sysmon?style=flat" alt="Estrelas no GitHub"></a>
   <a href="https://github.com/HenriqueSales1/Sysmon/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HenriqueSales1/Sysmon" alt="Licença MIT"></a>
 </p>
 
