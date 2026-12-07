@@ -1,10 +1,18 @@
-# Sysmon
+<p align="center">
+  <img src="assets/icons/sysmon.png" alt="Ícone do Sysmon" width="180">
+</p>
 
-![Ícone do Sysmon](assets/icons/sysmon.png)
+<h1 align="center">Sysmon</h1>
 
-[![Status da integração contínua](https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml/badge.svg)](https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml"><img src="https://github.com/HenriqueSales1/Sysmon/actions/workflows/ci.yml/badge.svg" alt="Status da integração contínua"></a>
+  <a href="https://github.com/HenriqueSales1/Sysmon/releases/latest"><img src="https://img.shields.io/github/v/release/HenriqueSales1/Sysmon?label=vers%C3%A3o" alt="Versão mais recente"></a>
+  <a href="https://github.com/HenriqueSales1/Sysmon/releases"><img src="https://img.shields.io/github/downloads/HenriqueSales1/Sysmon/total?label=downloads" alt="Total de downloads"></a>
+  <a href="https://github.com/HenriqueSales1/Sysmon/stargazers"><img src="https://img.shields.io/github/stars/HenriqueSales1/Sysmon?style=flat" alt="Estrelas no GitHub"></a>
+  <a href="https://github.com/HenriqueSales1/Sysmon/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HenriqueSales1/Sysmon" alt="Licença MIT"></a>
+</p>
 
-> Ferramenta de desktop para Windows que reúne monitoramento do sistema, limpeza e gerenciamento de aplicativos.
+<p align="center">Ferramenta de desktop para Windows que reúne monitoramento do sistema, limpeza e gerenciamento de aplicativos.</p>
 
 ## O que você pode fazer
 
@@ -12,6 +20,10 @@
 - **Processos** — consulte os processos e encontre os que mais usam CPU ou memória. Você também pode filtrar a lista pelo nome.
 - **Aplicativos** — busque por nome ou ID os aplicativos reconhecidos pelo WinGet, filtre os que têm atualizações disponíveis e atualize um ou vários. Antes de confirmar uma desinstalação, revise os aplicativos selecionados, inclusive os que estiverem ocultos pelo filtro.
 - **Limpeza** — confira uma estimativa do espaço recuperável antes de remover temporários e caches. Você também pode revisar possíveis sobras de aplicativos e movê-las para a Lixeira. Algumas ações exigem permissão de administrador.
+
+## Aviso sobre o Windows Defender
+
+O instalador distribuído neste projeto não tem assinatura digital da Microsoft. Por isso, o Windows pode mostrar um aviso de editor desconhecido, e o Defender pode sinalizar o arquivo como potencialmente indesejado. Esse alerta pode ser um falso positivo: a falta de assinatura, por si só, não indica que o arquivo seja malware — mas também não é uma garantia de segurança. Baixe o instalador somente pela [página oficial de versões](https://github.com/HenriqueSales1/Sysmon/releases) e não desative o Defender para executá-lo.
 
 ## Instalação
 
