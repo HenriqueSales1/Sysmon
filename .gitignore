@@ -17,6 +17,9 @@
 
 /installer/*.exe
 
+/CHANGELOG.md/
+/PRODUCT.md/
+
 .env
 .env.*
 *.pfx
