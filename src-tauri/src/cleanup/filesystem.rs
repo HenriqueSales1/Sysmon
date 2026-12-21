@@ -1,10 +1,12 @@
+#[cfg(test)]
+use super::walk::is_safe_root;
+use super::walk::{
+    self, is_reparse, lock_directory_path, open_directory, Filter, Stats, MAX_DEPTH,
+};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
-use super::walk::{self, Filter, Stats, MAX_DEPTH, is_reparse, open_directory, lock_directory_path};
-#[cfg(test)]
-use super::walk::is_safe_root;
 
 pub fn sweep(dir: &Path, filter: &Filter, min_age: Option<Duration>, delete: bool, st: &mut Stats) {
     if !delete {
@@ -33,7 +35,7 @@ pub struct DirInfo {
     pub fingerprint: u64,
 }
 
- pub fn dir_info(dir: &Path, max_files: u64) -> DirInfo {
+pub fn dir_info(dir: &Path, max_files: u64) -> DirInfo {
     let mut info = DirInfo::default();
     if let Ok(_parents) = lock_directory_path(dir) {
         if record(dir, &mut info).is_some() {
@@ -65,7 +67,8 @@ fn record(path: &Path, info: &mut DirInfo) -> Option<fs::Metadata> {
         created,
         modified,
         metadata.permissions().readonly(),
-    ).hash(&mut hasher);
+    )
+        .hash(&mut hasher);
     info.fingerprint ^= hasher.finish();
     info.entries += 1;
     Some(metadata)
@@ -90,7 +93,9 @@ fn dir_info_inner(dir: &Path, max_files: u64, info: &mut DirInfo, depth: usize) 
             return;
         };
         let path = entry.path();
-        let Some(md) = record(&path, info) else { return; };
+        let Some(md) = record(&path, info) else {
+            return;
+        };
         if md.is_dir() {
             if let Ok(_guard) = open_directory(&path) {
                 dir_info_inner(&path, max_files, info, depth + 1);
@@ -112,14 +117,14 @@ fn dir_info_inner(dir: &Path, max_files: u64, info: &mut DirInfo, depth: usize) 
     }
 }
 
- pub fn norm(s: &str) -> String {
+pub fn norm(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
 }
 
-  pub fn matches_installed(folder: &str, installed: &[String]) -> bool {
+pub fn matches_installed(folder: &str, installed: &[String]) -> bool {
     if folder.len() < 4 {
         return true;
     }
@@ -163,7 +168,8 @@ mod tests {
 
     fn set_old(p: &Path, days: u64) {
         let f = File::options().write(true).open(p).unwrap();
-        f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400))
+            .unwrap();
     }
 
     #[test]
@@ -198,7 +204,13 @@ mod tests {
         set_old(&d.join("old.tmp"), 5);
         write(&d.join("new.tmp"), 10);
         let mut st = Stats::default();
-        sweep(&d, &Filter::All, Some(Duration::from_secs(86_400)), true, &mut st);
+        sweep(
+            &d,
+            &Filter::All,
+            Some(Duration::from_secs(86_400)),
+            true,
+            &mut st,
+        );
         assert_eq!(st.files, 1);
         assert!(!d.join("old.tmp").exists());
         assert!(d.join("new.tmp").exists());
@@ -213,7 +225,13 @@ mod tests {
         write(&d.join("other.db"), 10);
         fs::create_dir_all(d.join("emptydir")).unwrap();
         let mut st = Stats::default();
-        sweep(&d, &Filter::NamePrefix(&["thumbcache_", "iconcache_"]), None, true, &mut st);
+        sweep(
+            &d,
+            &Filter::NamePrefix(&["thumbcache_", "iconcache_"]),
+            None,
+            true,
+            &mut st,
+        );
         assert_eq!(st.files, 2);
         assert!(d.join("other.db").exists());
         assert!(d.join("emptydir").exists());
@@ -272,7 +290,11 @@ mod tests {
 
     #[test]
     fn orphan_name_matching() {
-        let installed = vec![norm("7-Zip 23.01 (x64)"), norm("Mozilla Firefox"), norm("Valve")];
+        let installed = vec![
+            norm("7-Zip 23.01 (x64)"),
+            norm("Mozilla Firefox"),
+            norm("Valve"),
+        ];
         assert!(matches_installed(&norm("7-Zip"), &installed));
         assert!(matches_installed(&norm("Firefox"), &installed));
         assert!(matches_installed(&norm("Valve Corporation"), &installed));

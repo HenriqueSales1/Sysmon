@@ -4,7 +4,9 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -55,7 +57,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
- pub fn is_elevated() -> bool {
+pub fn is_elevated() -> bool {
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
@@ -75,7 +77,7 @@ fn wide(s: &str) -> Vec<u16> {
     }
 }
 
-  fn shell_execute(verb: &str, file: &OsStr, args: &str) -> bool {
+fn shell_execute(verb: &str, file: &OsStr, args: &str) -> bool {
     let (verb, args) = (wide(verb), wide(args));
     let file: Vec<_> = file.encode_wide().chain(Some(0)).collect();
     unsafe {
@@ -95,21 +97,29 @@ pub fn open_url(url: &str) -> bool {
     shell_execute("open", OsStr::new(url), "")
 }
 
- pub fn relaunch_elevated(args: &str) -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
+pub fn relaunch_elevated(args: &str) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
     shell_execute("runas", exe.as_os_str(), args)
 }
 
-  pub fn open_disk_cleanup(drive: &str, as_admin: bool) -> bool {
+pub fn open_disk_cleanup(drive: &str, as_admin: bool) -> bool {
     let valid = drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic());
     if !valid {
         return false;
     }
-    let Ok(tool) = system_path("cleanmgr.exe") else { return false };
-    shell_execute(if as_admin { "runas" } else { "open" }, tool.as_os_str(), &format!("/d {drive}"))
+    let Ok(tool) = system_path("cleanmgr.exe") else {
+        return false;
+    };
+    shell_execute(
+        if as_admin { "runas" } else { "open" },
+        tool.as_os_str(),
+        &format!("/d {drive}"),
+    )
 }
 
- pub fn recycle_bin_info() -> Option<(u64, u64)> {
+pub fn recycle_bin_info() -> Option<(u64, u64)> {
     let mut info = SHQUERYRBINFO {
         cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
         i64Size: 0,
@@ -123,7 +133,7 @@ pub fn open_url(url: &str) -> bool {
     }
 }
 
- pub fn empty_recycle_bin() -> bool {
+pub fn empty_recycle_bin() -> bool {
     let hr = unsafe {
         SHEmptyRecycleBinW(
             std::ptr::null_mut(),
@@ -134,14 +144,15 @@ pub fn open_url(url: &str) -> bool {
     hr >= 0
 }
 
-   pub fn move_to_recycle_bin(path: &Path) -> bool {
+pub fn move_to_recycle_bin(path: &Path) -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Shell::{
-        FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
-        FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+        FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName, FOFX_EARLYFAILURE,
+        FOFX_RECYCLEONDELETE, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
     };
 
     let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -151,9 +162,14 @@ pub fn open_url(url: &str) -> bool {
         }
         let result = (|| -> windows::core::Result<bool> {
             let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None)?;
-            let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            let operation: IFileOperation =
+                CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
             operation.SetOperationFlags(
-                FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING,
+                FOFX_RECYCLEONDELETE
+                    | FOFX_EARLYFAILURE
+                    | FOF_NOERRORUI
+                    | FOF_SILENT
+                    | FOF_WANTNUKEWARNING,
             )?;
             operation.DeleteItem(&item, None)?;
             operation.PerformOperations()?;

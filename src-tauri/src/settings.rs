@@ -1,11 +1,11 @@
- use std::fs;
+use std::fs;
 use std::path::PathBuf;
 
 fn path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Sysmon").join("settings.ini"))
 }
 
- pub fn load(key: &str) -> Option<String> {
+pub fn load(key: &str) -> Option<String> {
     let text = fs::read_to_string(path()?).ok()?;
     text.lines()
         .filter_map(|l| l.split_once('='))
@@ -13,7 +13,7 @@ fn path() -> Option<PathBuf> {
         .map(|(_, v)| v.trim().to_string())
 }
 
- pub fn load_theme() -> Option<String> {
+pub fn load_theme() -> Option<String> {
     load("theme")
 }
 
@@ -38,7 +38,7 @@ fn update_ini(existing: &str, key: &str, value: &str) -> String {
     out
 }
 
- pub fn save(key: &str, value: &str) {
+pub fn save(key: &str, value: &str) {
     let Some(p) = path() else { return };
     if let Some(dir) = p.parent() {
         let _ = fs::create_dir_all(dir);
@@ -57,7 +57,7 @@ fn parse_size(v: &str) -> Option<(f32, f32)> {
     ((200.0..=10_000.0).contains(&w) && (200.0..=10_000.0).contains(&h)).then_some((w, h))
 }
 
- pub fn load_window_size() -> Option<(f32, f32)> {
+pub fn load_window_size() -> Option<(f32, f32)> {
     parse_size(&load("window")?)
 }
 

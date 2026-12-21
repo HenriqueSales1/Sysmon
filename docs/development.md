@@ -20,6 +20,8 @@ O executável de desenvolvimento fica em `target/release/sysmon-tauri-lab.exe`, 
 
 Quando alterar classes utilitárias do Tailwind, execute `pnpm install --frozen-lockfile` e `pnpm run build` na raiz. O resultado da build da UI fica em `dist/`. O CSS compilado é versionado para a compilação Rust poder funcionar sem Node.
 
+Com a CLI do Tauri instalada, a build de distribuição pode ser verificada com `cargo tauri build --features distribution --no-bundle`. O instalador continua sendo gerado pelo Inno Setup.
+
 ## Estrutura do projeto
 
 - `src-tauri/` contém o backend Tauri e os módulos compartilhados com a variante nativa.

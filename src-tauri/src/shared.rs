@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use crate::collector::{ProcInfo, Snapshot};
 use crate::gpu::AdapterId;
 
- pub const HISTORY: usize = 60;
+pub const HISTORY: usize = 60;
 
- pub static WANT_PROCESSES: AtomicBool = AtomicBool::new(false);
+pub static WANT_PROCESSES: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Default)]
 pub struct DiskHistory {
@@ -36,7 +36,8 @@ impl History {
     pub fn push_snapshot(&mut self, s: &Snapshot) {
         push(&mut self.cpu, s.cpu);
         push(&mut self.ram, s.ram_pct);
-        self.gpu.retain(|id, _| s.gpus.iter().any(|gpu| gpu.id == *id));
+        self.gpu
+            .retain(|id, _| s.gpus.iter().any(|gpu| gpu.id == *id));
         for gpu in &s.gpus {
             if let Some(usage) = gpu.usage {
                 push(self.gpu.entry(gpu.id).or_default(), usage);
@@ -45,7 +46,9 @@ impl History {
         push(&mut self.disk_read, s.disk_read_mbs);
         push(&mut self.disk_write, s.disk_write_mbs);
         self.physical_disks.retain(|number, _| {
-            s.physical_disks.iter().any(|disk| disk.number == *number && disk.rates.is_some())
+            s.physical_disks
+                .iter()
+                .any(|disk| disk.number == *number && disk.rates.is_some())
         });
         for disk in &s.physical_disks {
             if let Some((read, write)) = disk.rates {
@@ -74,7 +77,11 @@ mod tests {
     #[test]
     fn retains_separate_bounded_histories_and_discards_disconnected_disks() {
         let mut history = History::default();
-        let disk = |number, rates| DiskActivity { number, label: String::new(), rates };
+        let disk = |number, rates| DiskActivity {
+            number,
+            label: String::new(),
+            rates,
+        };
         let mut snapshot = Snapshot {
             physical_disks: vec![disk(0, Some((2.0, 3.0))), disk(1, Some((8.0, 9.0)))],
             ..Default::default()
@@ -82,8 +89,14 @@ mod tests {
         for _ in 0..HISTORY + 1 {
             history.push_snapshot(&snapshot);
         }
-        assert_eq!(history.physical_disks[&0].read, VecDeque::from(vec![2.0; HISTORY]));
-        assert_eq!(history.physical_disks[&1].write, VecDeque::from(vec![9.0; HISTORY]));
+        assert_eq!(
+            history.physical_disks[&0].read,
+            VecDeque::from(vec![2.0; HISTORY])
+        );
+        assert_eq!(
+            history.physical_disks[&1].write,
+            VecDeque::from(vec![9.0; HISTORY])
+        );
         snapshot.physical_disks.remove(0);
         history.push_snapshot(&snapshot);
         assert!(!history.physical_disks.contains_key(&0));

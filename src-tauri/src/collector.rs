@@ -61,7 +61,6 @@ fn disk_label(mount: &Path) -> String {
     }
 }
 
-
 pub fn spawn<F>(shared: SharedState, interval: Duration, per_disk: bool, on_tick: F)
 where
     F: Fn(&Snapshot) + Send + 'static,
@@ -123,7 +122,10 @@ where
 
             let (mut read, mut written) = (0u64, 0u64);
             let mut disk_list: Vec<DiskInfo> = Vec::new();
-            for d in disks.iter().filter(|d| !d.is_removable() && d.total_space() > 0) {
+            for d in disks
+                .iter()
+                .filter(|d| !d.is_removable() && d.total_space() > 0)
+            {
                 let u = d.usage();
                 read += u.read_bytes;
                 written += u.written_bytes;
@@ -152,9 +154,15 @@ where
                 gpus,
                 ram_used_gb: ram_used / GIB,
                 ram_total_gb: ram_total / GIB,
-                ram_pct: if ram_total > 0.0 { (ram_used / ram_total * 100.0) as f32 } else { 0.0 },
+                ram_pct: if ram_total > 0.0 {
+                    (ram_used / ram_total * 100.0) as f32
+                } else {
+                    0.0
+                },
                 disks: disk_list,
-                physical_disks: disk_monitor.as_mut().map_or_else(Vec::new, DiskMonitor::sample),
+                physical_disks: disk_monitor
+                    .as_mut()
+                    .map_or_else(Vec::new, DiskMonitor::sample),
                 disk_read_mbs: read as f32 / dt / MIB,
                 disk_write_mbs: written as f32 / dt / MIB,
                 uptime_s: System::uptime(),

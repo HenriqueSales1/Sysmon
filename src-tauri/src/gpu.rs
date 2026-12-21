@@ -1,4 +1,4 @@
- use std::collections::HashMap;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use nvml_wrapper::{enum_wrappers::device::TemperatureSensor, Nvml};
@@ -304,7 +304,9 @@ impl GpuMonitor {
             .ok()
             .and_then(|path| Nvml::builder().lib_path(path.as_os_str()).init().ok())
             .or_else(|| {
-                let path = crate::sysutil::program_files().ok()?.join(r"NVIDIA Corporation\NVSMI\nvml.dll");
+                let path = crate::sysutil::program_files()
+                    .ok()?
+                    .join(r"NVIDIA Corporation\NVSMI\nvml.dll");
                 Nvml::builder().lib_path(path.as_os_str()).init().ok()
             });
         Self {
