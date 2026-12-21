@@ -9,23 +9,23 @@
 
 ## Dia a dia do Tauri
 ```powershell
-Set-Location app/tauri
 cargo fmt --check
-cargo clippy --locked --all-targets --features distribution -- -D warnings
-cargo test --locked --features distribution
+cargo clippy --workspace --locked --all-targets --features distribution -- -D warnings
+cargo test --workspace --locked --features distribution
 cargo run --locked -- --window
 cargo build --release --locked
 ```
 
-O executável de desenvolvimento fica em `app/tauri/target/release/sysmon-tauri-lab.exe`, com identidade separada da instalação do Sysmon.
+O executável de desenvolvimento fica em `target/release/sysmon-tauri-lab.exe`, com identidade separada da instalação do Sysmon.
 
-Quando alterar classes utilitárias do Tailwind, execute `pnpm install --frozen-lockfile` e `pnpm run css` em `app/tauri`. O CSS compilado é versionado para a compilação Rust poder funcionar sem Node.
+Quando alterar classes utilitárias do Tailwind, execute `pnpm install --frozen-lockfile` e `pnpm run build` na raiz. O resultado da build da UI fica em `dist/`. O CSS compilado é versionado para a compilação Rust poder funcionar sem Node.
 
 ## Estrutura do projeto
 
-- `app/tauri/` contém a aplicação distribuída, a interface web e a variante de desenvolvimento.
-- `src/` contém os coletores, as integrações compartilhadas com o Windows e a interface egui de referência da v0.1.x. O manifesto Cargo na raiz continua compilando essa variante.
-- `src/cleaner/` reúne as regras de limpeza e a travessia de arquivos.
+- `src-tauri/` contém o backend Tauri e os módulos compartilhados com a variante nativa.
+- `ui/` contém HTML, CSS, JavaScript e a build da interface.
+- `src-tauri/src/cleanup/` reúne as regras de limpeza e a travessia de arquivos.
+- `legacy/native/` contém o app egui isolado, com manifesto, lockfile e perfil próprios. Para compilá-lo, execute `cargo build --manifest-path legacy/native/Cargo.toml --release --locked`.
 - `assets/` guarda fontes, ícones e recursos do executável.
 - `installer/` contém o script de empacotamento da distribuição.
 
@@ -43,7 +43,7 @@ Feche o Sysmon pela opção Sair da bandeja antes de atualizar ou desinstalar. A
 powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 ```
 
-A versão padrão está em `app/tauri/tauri.distribution.conf.json`. O resultado fica em `installer/output/`. O script baixa e valida a assinatura do bootstrapper oficial do WebView2 na primeira execução. Durante a instalação, se o runtime da máquina já estiver disponível, o setup usa essa instalação. Se estiver ausente, o bootstrapper precisa de acesso à internet. Em caso de falha, o setup interrompe a instalação antes de substituir os arquivos do Sysmon. Em ambiente offline sem runtime, instale previamente o [WebView2 Evergreen Standalone](https://developer.microsoft.com/microsoft-edge/webview2/).
+A versão padrão está em `src-tauri/tauri.distribution.conf.json`. O resultado fica em `installer/output/`. O script baixa e valida a assinatura do bootstrapper oficial do WebView2 na primeira execução. Durante a instalação, se o runtime da máquina já estiver disponível, o setup usa essa instalação. Se estiver ausente, o bootstrapper precisa de acesso à internet. Em caso de falha, o setup interrompe a instalação antes de substituir os arquivos do Sysmon. Em ambiente offline sem runtime, instale previamente o [WebView2 Evergreen Standalone](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 Publique `Sysmon-Setup-<versão>.exe` como arquivo da release correspondente do GitHub. O instalador e as dependências geradas ficam fora dos commits.
 

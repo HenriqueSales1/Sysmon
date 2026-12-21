@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "identifier": "com.henriquesales.sysmon.lab",
   "build": {
-    "frontendDist": "dist"
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "pnpm run build"
   },
   "app": {
     "withGlobalTauri": true,
@@ -14,6 +15,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../../assets/sysmon.ico"]
+    "icon": ["../assets/sysmon.ico"]
   }
 }

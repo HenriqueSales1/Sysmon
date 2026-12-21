@@ -2,7 +2,8 @@
   "name": "sysmon-tauri-lab-ui",
   "private": true,
   "scripts": {
-    "css": "tailwindcss -i ui/utilities.input.css -o ui/utilities.css --minify"
+    "css": "tailwindcss -i ui/utilities.input.css -o ui/utilities.css --minify",
+    "build": "pnpm run css && node ui/build.mjs"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",

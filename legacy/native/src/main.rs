@@ -1,24 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cleaner;
-#[path = "../../../app/tauri/src/collector.rs"]
+#[path = "../../../src-tauri/src/collector.rs"]
 mod collector;
 mod diagnostics;
-#[path = "../../../app/tauri/src/disk.rs"]
+#[path = "../../../src-tauri/src/disk.rs"]
 mod disk;
-#[path = "../../../app/tauri/src/gpu.rs"]
+#[path = "../../../src-tauri/src/gpu.rs"]
 mod gpu;
 mod icons;
-#[path = "../../../app/tauri/src/pdh.rs"]
+#[path = "../../../src-tauri/src/pdh.rs"]
 mod pdh;
 mod release_check;
-#[path = "../../../app/tauri/src/releases.rs"]
+#[path = "../../../src-tauri/src/releases.rs"]
 mod releases;
-#[path = "../../../app/tauri/src/settings.rs"]
+#[path = "../../../src-tauri/src/settings.rs"]
 mod settings;
-#[path = "../../../app/tauri/src/shared.rs"]
+#[path = "../../../src-tauri/src/shared.rs"]
 mod shared;
-#[path = "../../../app/tauri/src/sysutil.rs"]
+#[path = "../../../src-tauri/src/sysutil.rs"]
 mod sysutil;
 mod tray;
 mod ui;

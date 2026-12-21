@@ -7,16 +7,16 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui;
 
-#[path = "../../../../app/tauri/src/cleanup/browser.rs"]
+#[path = "../../../../src-tauri/src/cleanup/browser.rs"]
 mod browser;
-#[path = "../../../../app/tauri/src/cleanup/catalog.rs"]
+#[path = "../../../../src-tauri/src/cleanup/catalog.rs"]
 mod catalog;
-#[path = "../../../../app/tauri/src/cleanup/filesystem.rs"]
+#[path = "../../../../src-tauri/src/cleanup/filesystem.rs"]
 mod filesystem;
-#[path = "../../../../app/tauri/src/cleanup/orphan_names.rs"]
+#[path = "../../../../src-tauri/src/cleanup/orphan_names.rs"]
 mod orphan_names;
 use orphan_names::{installed_names, is_protected_orphan_name};
-#[path = "../../../../app/tauri/src/cleanup/walk.rs"]
+#[path = "../../../../src-tauri/src/cleanup/walk.rs"]
 mod walk;
 
 pub use filesystem::fmt_bytes;

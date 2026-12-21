@@ -37,8 +37,8 @@ O projeto usa Rust e Tauri, com HTML, CSS e JavaScript na interface. Para compil
 Execute os comandos abaixo no PowerShell, a partir da raiz do repositório.
 
 ~~~powershell
-cargo build --manifest-path app/tauri/Cargo.toml --release --locked
-.\app\tauri\target\release\sysmon-tauri-lab.exe --window
+cargo build --release --locked
+.\target\release\sysmon-tauri-lab.exe --window
 ~~~
 
 Essa build usa um perfil de desenvolvimento separado do Sysmon instalado. Use `--tray` para iniciá-la diretamente na bandeja.
@@ -48,7 +48,7 @@ O [guia de desenvolvimento](docs/development.md) explica como editar o CSS, exec
 ## Testes
 
 ~~~powershell
-cargo test --manifest-path app/tauri/Cargo.toml --locked --features distribution
+cargo test --workspace --locked --features distribution
 ~~~
 
 ## Relatar um problema

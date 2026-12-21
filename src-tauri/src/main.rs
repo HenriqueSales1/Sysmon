@@ -204,7 +204,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &quit])?;
             let tray = TrayIconBuilder::with_id("lab")
                 .icon(Image::from_bytes(include_bytes!(
-                    "../../../assets/icons/tray.png"
+                    "../../assets/icons/tray.png"
                 ))?)
                 .tooltip(TITLE)
                 .menu(&menu)

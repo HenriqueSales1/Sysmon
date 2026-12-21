@@ -4,27 +4,27 @@ Aplicação para Windows com quatro telas. **Desempenho** mostra CPU, GPU, memó
 
 ## Abrir
 
-Com o WebView2 Runtime instalado, abra `target\release\sysmon-tauri-lab.exe` nesta pasta. O laboratório usa uma identificação própria, um perfil de WebView próprio e o menu **Abrir laboratório** na bandeja. O X libera a janela. Para terminar a coleta, escolha **Sair do laboratório**.
+Com o WebView2 Runtime instalado, abra `target\release\sysmon-tauri-lab.exe` na raiz do projeto. O laboratório usa uma identificação própria, um perfil de WebView próprio e o menu **Abrir laboratório** na bandeja. O X libera a janela. Para terminar a coleta, escolha **Sair do laboratório**.
 
-Para compilar e executar a partir desta pasta, use o Rust para Windows MSVC e as ferramentas de compilação C++ instaladas para o projeto.
+Para compilar e executar a partir da raiz do projeto, use o Rust para Windows MSVC e as ferramentas de compilação C++ instaladas para o projeto.
 
 ```powershell
 cargo build --release --locked
 .\target\release\sysmon-tauri-lab.exe
 ```
 
-O CSS compilado do Tailwind, as fontes e os ícones são incorporados ao executável. Ao editar os utilitários Tailwind do HTML, regenere a folha antes de recompilar.
+O CSS compilado do Tailwind, as fontes e os ícones são incorporados ao executável. Ao editar os utilitários Tailwind do HTML, execute a build da UI antes de recompilar.
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm run css
+pnpm run build
 ```
 
 ## Gerar o instalador
 
 Na raiz do projeto, o script installer/build-installer.ps1 compila a feature distribution e gera o instalador Inno Setup. Essa build usa o nome Sysmon, a identidade da instalação anterior e o arquivo de preferências da v0.1.3. As builds normais do laboratório continuam separadas.
 
-O instalador inclui o bootstrapper oficial do WebView2 Evergreen e só o executa se o runtime da máquina estiver ausente. Se a instalação do runtime falhar, a substituição do Sysmon é interrompida. Consulte o [guia de desenvolvimento](../../docs/development.md) para gerar o instalador.
+O instalador inclui o bootstrapper oficial do WebView2 Evergreen e só o executa se o runtime da máquina estiver ausente. Se a instalação do runtime falhar, a substituição do Sysmon é interrompida. Consulte o [guia de desenvolvimento](../docs/development.md) para gerar o instalador.
 
 ## Experimentar
 

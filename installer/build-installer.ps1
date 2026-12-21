@@ -5,7 +5,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$app = Join-Path $root 'app/tauri'
+$app = Join-Path $root 'src-tauri'
 $config = Get-Content -LiteralPath (Join-Path $app 'tauri.distribution.conf.json') -Raw | ConvertFrom-Json
 if (-not $Version) { $Version = $config.version }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw 'Versão inválida.' }
