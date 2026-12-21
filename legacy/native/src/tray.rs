@@ -45,7 +45,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 fn icon_rgba() -> Vec<u8> {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/tray.png"))
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icons/tray.png"))
         .expect("ícone Sysmon incorporado")
         .rgba
 }

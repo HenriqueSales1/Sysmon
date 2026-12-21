@@ -1,20 +1,15 @@
-#[path = "../../../src/cleaner/browser.rs"]
 mod browser;
 #[allow(dead_code)]
-#[path = "../../../src/cleaner/catalog.rs"]
 mod catalog;
 mod channel;
 mod files;
 #[allow(dead_code)]
-#[path = "../../../src/cleaner/filesystem.rs"]
 mod filesystem;
-#[path = "../../../src/cleaner/orphan_names.rs"]
 mod orphan_names;
 pub mod orphans;
 mod system;
 pub use system::worker as system_worker;
 #[allow(dead_code)]
-#[path = "../../../src/cleaner/walk.rs"]
 mod walk;
 
 use crate::sysutil;

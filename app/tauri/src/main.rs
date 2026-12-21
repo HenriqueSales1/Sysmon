@@ -2,29 +2,21 @@
 
 mod cleanup;
 #[allow(dead_code)]
-#[path = "../../../src/collector.rs"]
 mod collector;
 #[allow(dead_code)]
-#[path = "../../../src/disk.rs"]
 mod disk;
 mod elevation;
 #[allow(dead_code)]
-#[path = "../../../src/gpu.rs"]
 mod gpu;
-#[path = "../../../src/winget/inventory.rs"]
 mod inventory;
 mod packages;
-#[path = "../../../src/pdh.rs"]
 mod pdh;
 mod performance;
 mod preferences;
 mod release_status;
-#[path = "../../../src/releases.rs"]
 mod releases;
-#[path = "../../../src/shared.rs"]
 mod shared;
 #[allow(dead_code)]
-#[path = "../../../src/sysutil.rs"]
 mod sysutil;
 
 use std::{

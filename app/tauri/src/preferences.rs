@@ -1,5 +1,5 @@
 #[cfg(feature = "distribution")]
-#[path = "../../../src/settings.rs"]
+#[path = "settings.rs"]
 #[allow(dead_code)]
 mod settings;
 

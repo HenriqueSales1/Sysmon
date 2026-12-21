@@ -1,4 +1,4 @@
-1 ICON "sysmon.ico"
+1 ICON "../../../assets/sysmon.ico"
 
 1 24 "sysmon.manifest"
 

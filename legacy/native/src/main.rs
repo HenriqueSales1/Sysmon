@@ -1,16 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cleaner;
+#[path = "../../../app/tauri/src/collector.rs"]
 mod collector;
 mod diagnostics;
+#[path = "../../../app/tauri/src/disk.rs"]
 mod disk;
+#[path = "../../../app/tauri/src/gpu.rs"]
 mod gpu;
 mod icons;
+#[path = "../../../app/tauri/src/pdh.rs"]
 mod pdh;
 mod release_check;
+#[path = "../../../app/tauri/src/releases.rs"]
 mod releases;
+#[path = "../../../app/tauri/src/settings.rs"]
 mod settings;
+#[path = "../../../app/tauri/src/shared.rs"]
 mod shared;
+#[path = "../../../app/tauri/src/sysutil.rs"]
 mod sysutil;
 mod tray;
 mod ui;
@@ -99,7 +107,7 @@ fn run_window() -> eframe::Result {
         .map(|(w, h)| (w.max(ui_theme::MIN_WINDOW[0]), h.max(ui_theme::MIN_WINDOW[1])))
         .unwrap_or((ui_theme::DEFAULT_WINDOW[0], ui_theme::DEFAULT_WINDOW[1]));
 
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/sysmon.png"))
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icons/sysmon.png"))
         .expect("ícone da janela Sysmon incorporado");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

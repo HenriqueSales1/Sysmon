@@ -1,3 +1,4 @@
+#[path = "../../../app/tauri/src/inventory.rs"]
 mod inventory;
 
 pub use inventory::{can_upgrade, uninstallable, Package};

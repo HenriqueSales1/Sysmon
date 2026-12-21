@@ -153,12 +153,12 @@ pub fn paint_background(painter: &Painter, rect: Rect, palette: &Palette) {
         (
             FontFamily::Proportional,
             "Instrument Sans",
-            include_bytes!("../assets/fonts/InstrumentSans.ttf").as_slice(),
+            include_bytes!("../../../assets/fonts/InstrumentSans.ttf").as_slice(),
         ),
         (
             FontFamily::Monospace,
             "Martian Mono",
-            include_bytes!("../assets/fonts/MartianMono.ttf").as_slice(),
+            include_bytes!("../../../assets/fonts/MartianMono.ttf").as_slice(),
         ),
     ] {
         definitions
