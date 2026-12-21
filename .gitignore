@@ -1,48 +1,115 @@
+# Rust / Cargo (workspace e legado)
 **/target/
-**/node_modules/
-/.pnpm-store/
-/src-tauri/gen/
-/local/
-/.impeccable/
 **/*.rs.bk
-*.pdb
-**/__pycache__/
-*.pyc
+rustc-ice-*.txt
 
-/installer/Output/
-/installer/output/
-/installer/dist/
+# Frontend / pnpm
+**/node_modules/
 **/dist/
+.pnpm-store/
+npm-debug.log*
+pnpm-debug.log*
 
+# Tauri / WebView2
+/src-tauri/gen/schemas/
+*.WebView2/
+EBWebView/
+
+# Inno Setup
+/installer/[Oo]utput/
 /installer/build/
 /installer/staging/
 /installer/.cache/
 
-/installer/*.exe
+# Binários e pacotes Windows
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+*.rlib
+*.rmeta
+*.exp
+*.ilk
+*.pdb
+*.msi
+*.msm
+*.msp
+*.cab
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
 
-.env
-.env.*
-*.pfx
-*.p12
-*.pem
-*.snk
-
+# Testes, cobertura e diagnósticos
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+mutants.out*/
+*.lcov
+lcov.info
+*.profraw
+*.profdata
 *.log
 *.dmp
 *.etl
-*.tmp
-*.bak
+*.stackdump
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+*.pid
+*.pid.lock
 
-Thumbs.db
-desktop.ini
-$RECYCLE.BIN/
-.DS_Store
+# Configuração local e credenciais
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk
+**/.cargo/credentials
+**/.cargo/credentials.toml
 
+# Auditorias, ferramentas e caches locais
+/local/
+/.impeccable/
+/.cache/
+**/__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Editores
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
 !.vscode/launch.json
 !.vscode/tasks.json
+!.vscode/*.code-snippets
 .idea/
+.vs/
+*.suo
+*.user
+*.rsuser
+
+# Arquivos temporários e do sistema operacional
+*.tmp
+*.bak
+*.orig
+*.rej
 *.swp
+*.swo
 *~
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.lnk
+.DS_Store
+
+# Cargo.lock, pnpm-lock.yaml e ui/utilities.css são versionados.
+# Scripts do instalador, fontes, ícones e capturas da documentação também.
