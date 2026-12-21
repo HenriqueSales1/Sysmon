@@ -27,7 +27,7 @@ pub fn system_path(relative: &str) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&buf[..len])).join(relative))
 }
 
-fn known_folder(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
     let mut path = std::ptr::null_mut();
     let status = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut path) };
     if status < 0 || path.is_null() {
@@ -109,7 +109,7 @@ pub fn open_url(url: &str) -> bool {
     shell_execute(if as_admin { "runas" } else { "open" }, tool.as_os_str(), &format!("/d {drive}"))
 }
 
- pub fn recycle_bin_info() -> (u64, u64) {
+ pub fn recycle_bin_info() -> Option<(u64, u64)> {
     let mut info = SHQUERYRBINFO {
         cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
         i64Size: 0,
@@ -117,9 +117,9 @@ pub fn open_url(url: &str) -> bool {
     };
     let hr = unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) };
     if hr < 0 {
-        (0, 0)
+        None
     } else {
-        (info.i64Size.max(0) as u64, info.i64NumItems.max(0) as u64)
+        Some((info.i64Size.max(0) as u64, info.i64NumItems.max(0) as u64))
     }
 }
 

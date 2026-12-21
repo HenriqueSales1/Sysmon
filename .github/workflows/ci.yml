@@ -3,16 +3,23 @@ on: [push, pull_request]
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app/tauri
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+        with:
+          workspaces: app/tauri -> target
+      - run: cargo clippy --locked --all-targets --features distribution -- -D warnings
+      - run: cargo test --locked --features distribution
+      - run: cargo build --release --locked --features distribution
+      - run: Copy-Item target/release/sysmon-tauri-lab.exe target/release/sysmon.exe
       - uses: actions/upload-artifact@v4
         with:
           name: sysmon
-          path: target/release/sysmon.exe
+          path: app/tauri/target/release/sysmon.exe
+          if-no-files-found: error

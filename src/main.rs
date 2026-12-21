@@ -2,11 +2,13 @@
 
 mod cleaner;
 mod collector;
+mod diagnostics;
 mod disk;
 mod gpu;
 mod icons;
 mod pdh;
 mod release_check;
+mod releases;
 mod settings;
 mod shared;
 mod sysutil;
@@ -28,24 +30,39 @@ const TRAY_LOCK: &str = r"Local\Sysmon.Tray.SingleInstance";
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--panel") {
+        diagnostics::startup("painel", "iniciando painel");
         let replace = args.iter().any(|arg| arg == "--replace-panel");
         for _ in 0..if replace { 30 } else { 1 } {
-            let (lock, already_running) = tray::named_lock(WINDOW_LOCK).map_err(app_error)?;
+            let (lock, already_running) = tray::named_lock(WINDOW_LOCK).inspect_err(|err| {
+                diagnostics::startup("painel", format_args!("falha no controle de instância: {err}"));
+            }).map_err(app_error)?;
             if !already_running {
-                return run_window();
+                diagnostics::startup("painel", "inicializando interface egui/glow");
+                return run_window().inspect_err(|err| {
+                    diagnostics::startup("painel", format_args!("falha ao iniciar ou executar a interface: {err}"));
+                });
             }
             drop(lock);
             if replace {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+        diagnostics::startup("painel", "outra instância já possui o painel");
         return Ok(());
     }
     let open = args.iter().any(|arg| arg == "--window").then(|| ui::panel_options(&args));
+    if open.is_some() {
+        diagnostics::startup("inicializador", "abertura solicitada via --window");
+    }
     for _ in 0..30 {
-        let (lock, already_running) = tray::named_lock(TRAY_LOCK).map_err(app_error)?;
+        let (lock, already_running) = tray::named_lock(TRAY_LOCK).inspect_err(|err| {
+            diagnostics::startup("inicializador", format_args!("falha no controle de instância da bandeja: {err}"));
+        }).map_err(app_error)?;
         if !already_running {
-            return tray::run(open).map_err(app_error);
+            diagnostics::startup("bandeja", "iniciando bandeja");
+            return tray::run(open).inspect_err(|err| {
+                diagnostics::startup("bandeja", format_args!("falha na bandeja: {err}"));
+            }).map_err(app_error);
         }
         drop(lock);
         if open.is_none_or(tray::request_open) {
@@ -53,6 +70,7 @@ fn main() -> eframe::Result {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    diagnostics::startup("inicializador", "tempo esgotado ao enviar pedido à bandeja existente");
     Err(app_error(std::io::Error::new(
         std::io::ErrorKind::TimedOut, "A bandeja do Sysmon não respondeu.",
     )))
@@ -98,7 +116,10 @@ fn run_window() -> eframe::Result {
         Some(ctx),
         Box::new(move |cc| {
             if let Some(window) = cc.winit_window() {
-                window.set_taskbar_icon(Some(winit::window::Icon::from_resource(1, None)?));
+                match winit::window::Icon::from_resource(1, None) {
+                    Ok(icon) => window.set_taskbar_icon(Some(icon)),
+                    Err(err) => diagnostics::startup("painel", format_args!("ícone de tarefa indisponível: {err}")),
+                }
             }
             Ok(Box::new(ui::SysmonApp::new(state, start_tab.as_deref(), start_theme.as_deref())))
         }),

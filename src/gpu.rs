@@ -20,6 +20,12 @@ const REFRESH_ADAPTERS: Duration = Duration::from_secs(15);
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct AdapterId(u32, u32);
 
+impl std::fmt::Display for AdapterId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:08x}{:08x}", self.0, self.1)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GpuInfo {
     pub id: AdapterId,

@@ -1,32 +1,16 @@
-use std::collections::HashMap;
+mod inventory;
+
+pub use inventory::{can_upgrade, uninstallable, Package};
+use inventory::{fetch_packages, safe_token, uninstall_one, usable_id};
+#[cfg(test)]
+use inventory::parse_inventory;
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
-use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
-
-const NO_APPLICATIONS_FOUND: i32 = 0x8A15_0014u32 as i32;
-
-#[derive(Clone, Debug, Default)]
-pub struct Package {
-    pub name: String,
-    pub id: String,
-    pub version: String,
-    pub available: String,
-    pub source: String,
-}
-
-impl Package {
-    pub fn selection_key(&self) -> (String, String) {
-        (self.id.to_lowercase(), self.source.to_lowercase())
-    }
-
-    pub fn updatable(&self) -> bool {
-        !self.available.is_empty()
-    }
-}
+use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Status {
@@ -73,9 +57,17 @@ pub struct WingetState {
     pub status: Status,
     pub packages: Vec<Package>,
     pub error: Option<String>,
-    pub checked: bool,
+    pub inventory: InventoryStatus,
     pub current: String,
     pub report: Option<UpgradeReport>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InventoryStatus {
+    #[default]
+    NotRequested,
+    Available,
+    Unavailable,
 }
 
 pub type WingetHandle = Arc<Mutex<WingetState>>;
@@ -84,153 +76,20 @@ fn lock(h: &WingetHandle) -> std::sync::MutexGuard<'_, WingetState> {
     h.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn column_starts(header: &[char]) -> Vec<usize> {
-    (0..header.len())
-        .filter(|&i| header[i] != ' ' && (i == 0 || header[i - 1] == ' '))
-        .collect()
-}
-
-fn field(row: &[char], start: usize, end: Option<usize>) -> String {
-    if start >= row.len() {
-        return String::new();
-    }
-    let end = end.unwrap_or(row.len()).min(row.len());
-    row[start..end]
-        .iter()
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-fn parse_inventory(text: &str) -> Result<Vec<Package>, String> {
-    let unexpected = || "O WinGet retornou uma lista em formato inesperado.".to_string();
-    let lines: Vec<&str> = text
-        .lines()
-        .map(|l| l.rsplit('\r').next().unwrap_or(""))
-        .collect();
-
-    let Some(sep) = lines
-        .iter()
-        .position(|l| l.trim().len() >= 10 && l.trim().chars().all(|c| c == '-'))
-    else {
-        return Err(unexpected());
-    };
-    if sep == 0 {
-        return Err(unexpected());
-    }
-
-    let header: Vec<char> = lines[sep - 1].chars().collect();
-    let starts = column_starts(&header);
-    let (available, source) = match starts.len() {
-        3 => (None, None),
-        4 => match header[starts[3]..].iter().collect::<String>().trim() {
-            "Origem" | "Source" => (None, Some(3)),
-            "Disponível" | "Available" => (Some(3), None),
-            _ => return Err(unexpected()),
-        },
-        5 => (Some(3), Some(4)),
-        _ => return Err(unexpected()),
-    };
-
-    let mut out = Vec::new();
-    for line in &lines[sep + 1..] {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let row: Vec<char> = line.chars().collect();
-        let id_start = starts[1];
-        if row.len() <= id_start || row[id_start - 1] != ' ' || row[id_start] == ' ' {
-            if line
-                .trim_start()
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_digit())
-                && (line.contains("upgrades available")
-                    || line.contains("atualizações disponíveis"))
-            {
-                continue;
-            }
-            return Err(unexpected());
-        }
-        let col = |i: usize| field(&row, starts[i], starts.get(i + 1).copied());
-        out.push(Package {
-            name: col(0),
-            id: col(1),
-            version: col(2),
-            available: available.map_or_else(String::new, col),
-            source: source.map_or_else(String::new, col),
-        });
-    }
-    Ok(out)
-}
-
-fn fetch_packages() -> Result<Vec<Package>, String> {
-    let out = crate::sysutil::winget_path().and_then(|winget| Command::new(winget)
-        .args(["list", "--accept-source-agreements", "--disable-interactivity"])
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output())
-        .map_err(|_| "Não foi possível abrir o WinGet. Verifique se o Instalador de Aplicativo está instalado.".to_string())?;
-
-    if out.status.code() == Some(NO_APPLICATIONS_FOUND) {
-        return Ok(Vec::new());
-    }
-    if !out.status.success() {
-        return Err(format!(
-            "O WinGet não conseguiu listar os aplicativos ({}). Tente recarregar a lista.",
-            out.status
-        ));
-    }
-    let text = std::str::from_utf8(&out.stdout)
-        .map_err(|_| "O WinGet retornou uma lista com codificação inválida.")?;
-    parse_inventory(text)
-}
-
 fn finish_check(s: &mut WingetState, packages: Result<Vec<Package>, String>) {
     s.status = Status::Idle;
-    s.checked = true;
     match packages {
-        Ok(packages) => s.packages = packages,
+        Ok(packages) => {
+            s.inventory = InventoryStatus::Available;
+            s.error = None;
+            s.packages = packages;
+        }
         Err(error) => {
+            s.inventory = InventoryStatus::Unavailable;
             s.packages.clear();
             s.error = Some(error);
         }
     }
-}
-
-fn safe_token(t: &str) -> bool {
-    t.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-}
-
-fn usable_id(id: &str) -> bool {
-    !id.is_empty()
-        && !id.starts_with('-')
-        && !id.ends_with("...")
-        && !id.contains(['…', '"', '\u{fffd}'])
-        && !id.chars().any(char::is_control)
-}
-
-pub fn can_upgrade(pkg: &Package) -> bool {
-    pkg.updatable() && safe_token(&pkg.id)
-}
-
-pub fn uninstallable(packages: &[Package]) -> HashMap<(String, String), bool> {
-    let mut ids = HashMap::<String, usize>::new();
-    let mut keys = HashMap::<(String, String), usize>::new();
-    for package in packages {
-        let key = package.selection_key();
-        *ids.entry(key.0.clone()).or_default() += 1;
-        *keys.entry(key).or_default() += 1;
-    }
-    keys.into_iter()
-        .map(|(key, count)| {
-            let unique = count == 1 && (ids[&key.0] == 1 || usable_id(&key.1));
-            let allowed = unique && usable_id(&key.0);
-            (key, allowed)
-        })
-        .collect()
 }
 
 fn uninstall_report(outcomes: &[(Package, Result<(), String>)], fresh: Option<&[Package]>) -> UpgradeReport {
@@ -270,29 +129,6 @@ fn uninstall_report(outcomes: &[(Package, Result<(), String>)], fresh: Option<&[
         }
     }
     report
-}
-
-fn uninstall_one(path: &std::path::Path, package: &Package) -> Result<(), String> {
-    let mut command = Command::new(path);
-    command.args(["uninstall", "--id", &package.id, "--exact", "--disable-interactivity"]);
-    if usable_id(&package.source) {
-        command.args(["--source", &package.source]);
-    }
-    let status = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|error| format!("Falha ao iniciar o WinGet ({error})."))?;
-    match status.code().map(|code| code as u32) {
-        Some(0) => Ok(()),
-        Some(code) if code == NO_APPLICATIONS_FOUND as u32 => Err("O WinGet não encontrou o aplicativo solicitado.".into()),
-        Some(5 | 0x8007_0005) => Err("O Windows negou a permissão para desinstalar.".into()),
-        Some(1223 | 1602 | 0x8007_04C7) => Err("A desinstalação foi cancelada.".into()),
-        Some(code) => Err(format!("O desinstalador retornou o código 0x{code:08X}.")),
-        None => Err("O processo terminou sem informar o resultado.".into()),
-    }
 }
 
 pub fn uninstall(h: &WingetHandle, ctx: &egui::Context, selected: Vec<Package>) {
@@ -502,6 +338,34 @@ Git                  Git.Git             2.45.0    2.46.0     winget\n\
     }
 
     #[test]
+    fn localized_summaries_do_not_invalidate_the_inventory() {
+        let table = "Name      Id          Version\n----------------------------\nTest App  Vendor.App  1.0\n";
+        for footer in ["1 atualização disponível.", "1 upgrade available.", "2 upgrades available."] {
+            let packages = parse_inventory(&format!("{table}{footer}")).unwrap();
+            assert_eq!(packages.len(), 1);
+            assert_eq!(packages[0].id, "Vendor.App");
+        }
+        let err = parse_inventory(&format!("{table}1 upgrade available for PrivateApp")).unwrap_err();
+        assert!(err.contains("linha 4"));
+        assert!(!err.contains("PrivateApp"));
+    }
+
+    #[test]
+    fn failure_and_empty_success_are_distinct_even_after_a_retry() {
+        let mut state = WingetState::default();
+        assert_eq!(state.inventory, InventoryStatus::NotRequested);
+        finish_check(&mut state, Ok(vec![Package::default()]));
+        finish_check(&mut state, Err("falhou".into()));
+        assert_eq!(state.inventory, InventoryStatus::Unavailable);
+        assert!(state.packages.is_empty());
+        assert!(state.error.is_some());
+        finish_check(&mut state, Ok(vec![]));
+        assert_eq!(state.inventory, InventoryStatus::Available);
+        assert!(state.packages.is_empty());
+        assert!(state.error.is_none());
+    }
+
+    #[test]
     fn handles_optional_columns_and_rejects_incomplete_inventory() {
         let bare = "Name      Id          Version\n----------------------------\nTest App  Vendor.App  1.0\n";
         let inventory = parse_inventory(bare).unwrap();
@@ -514,6 +378,9 @@ Git                  Git.Git             2.45.0    2.46.0     winget\n\
         assert!(!inventory[0].updatable());
         assert!(parse_inventory("Erro ao consultar o WinGet.\n").is_err());
         assert!(parse_inventory(&format!("{bare}linha parcial\n")).is_err());
+        let no_version = parse_inventory(&format!("{bare}Other     Example.Id\n")).unwrap();
+        assert_eq!(no_version[1].id, "Example.Id");
+        assert!(no_version[1].version.is_empty());
     }
 
     #[test]

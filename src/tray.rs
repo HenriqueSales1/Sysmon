@@ -207,25 +207,31 @@ fn create_hicon() -> HICON {
 }
 
 fn open_window(window: &mut Option<Child>, options: usize) {
+    use crate::diagnostics::startup;
+    startup("bandeja", "pedido de abertura recebido");
     if focus_window() {
+        startup("bandeja", "janela existente localizada e acionada");
         return;
     }
     if let Some(child) = window.as_mut() {
-        if matches!(child.try_wait(), Ok(None)) {
-            return;
+        match child.try_wait() {
+            Ok(None) => {
+                startup("bandeja", format_args!("painel {} ativo sem janela localizada", child.id()));
+                return;
+            }
+            Ok(Some(status)) => startup("bandeja", format_args!("painel {} encerrou: {status}", child.id())),
+            Err(err) => startup("bandeja", format_args!("falha ao consultar painel {}: {err}", child.id())),
         }
     }
     match std::env::current_exe().and_then(|exe| {
         Command::new(exe).arg("--panel").args(crate::ui::panel_args(options)).spawn()
     }) {
         Ok(child) => {
+            startup("bandeja", format_args!("painel criado pid={}", child.id()));
             unsafe { AllowSetForegroundWindow(child.id()) };
             *window = Some(child);
         }
-        Err(_e) => {
-            #[cfg(debug_assertions)]
-            eprintln!("[tray] não foi possível abrir a janela: {_e}");
-        }
+        Err(err) => startup("bandeja", format_args!("falha ao criar painel: {err}")),
     }
 }
 

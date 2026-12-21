@@ -9,55 +9,54 @@
   <a href="https://github.com/HenriqueSales1/Sysmon/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HenriqueSales1/Sysmon" alt="Licença MIT"></a>
 </p>
 
-<p align="center">Ferramenta de desktop para Windows que reúne monitoramento do sistema, limpeza e gerenciamento de aplicativos.</p>
-
-## O que você pode fazer
-
-- **Desempenho** — acompanhe o uso de CPU, memória, GPU e disco em gráficos. Alterne entre GPUs e discos físicos quando disponíveis. As métricas de GPU dependem do driver; a leitura de temperatura usa NVML em GPUs NVIDIA compatíveis.
-- **Processos** — consulte os processos e encontre os que mais usam CPU ou memória. Você também pode filtrar a lista pelo nome.
-- **Aplicativos** — busque por nome ou ID os aplicativos reconhecidos pelo WinGet, filtre os que têm atualizações disponíveis e atualize um ou vários. Antes de confirmar uma desinstalação, revise os aplicativos selecionados, inclusive os que estiverem ocultos pelo filtro.
-- **Limpeza** — confira uma estimativa do espaço recuperável antes de remover temporários e caches. Você também pode revisar possíveis sobras de aplicativos e movê-las para a Lixeira. Algumas ações exigem permissão de administrador.
-
-## Aviso sobre o Windows Defender
-
-O instalador distribuído neste projeto não tem assinatura digital da Microsoft. Por isso, o Windows pode mostrar um aviso de editor desconhecido, e o Defender pode sinalizar o arquivo como potencialmente indesejado. Esse alerta pode ser um falso positivo: a falta de assinatura, por si só, não indica que o arquivo seja malware — mas também não é uma garantia de segurança. Baixe o instalador somente pela [página oficial de versões](https://github.com/HenriqueSales1/Sysmon/releases) e não desative o Defender para executá-lo.
+Utilitário de código aberto para Windows. O Sysmon monitora os recursos do PC, ajuda a encontrar arquivos que podem ser removidos e permite gerenciar aplicativos pelo WinGet.
 
 ## Instalação
 
-Baixe o instalador `Sysmon-Setup-*.exe` na [página de versões do Sysmon](https://github.com/HenriqueSales1/Sysmon/releases) e execute-o.
+Baixe o arquivo `Sysmon-Setup-*.exe` na [página de releases](https://github.com/HenriqueSales1/Sysmon/releases) e execute o instalador. Para atualizar uma instalação existente, feche o Sysmon pela opção Sair na bandeja.
 
-### Compilar no Windows
+O Sysmon usa o WebView2 Runtime. Se ele estiver ausente, o instalador baixa e instala o componente com acesso à internet. A aba Aplicativos depende do WinGet.
 
-Para compilar, instale o Rust 1.95 ou mais recente com o toolchain `stable-x86_64-pc-windows-msvc`, o Visual Studio Build Tools com a carga de trabalho **Desenvolvimento para desktop com C++** e o SDK do Windows 11. O [guia de desenvolvimento](docs/development.md) detalha a configuração necessária.
+### Aviso do Windows
 
-Na raiz do projeto, execute no PowerShell:
+O instalador atual não possui assinatura digital. O Windows pode exibir um aviso de editor desconhecido ou sinalizar o arquivo como potencialmente indesejado. Baixe o instalador pela [página oficial de releases](https://github.com/HenriqueSales1/Sysmon/releases) e mantenha o Windows Defender ativo.
+
+## Uso
+
+Abra o Sysmon pelo menu Iniciar. Ao fechar a janela pelo X, o aplicativo continua na bandeja, perto do relógio. Dê um duplo clique no ícone para reabrir o painel ou use o menu do botão direito para abrir ou sair do Sysmon.
+
+- **Desempenho** mostra o uso de CPU, GPU, memória e atividade dos discos em tempo real. É possível consultar o histórico e alternar entre as GPUs e discos detectados. As métricas de GPU dependem do driver, e a temperatura usa NVML em placas NVIDIA compatíveis.
+- **Processos** lista os processos agrupados por nome. Permite buscar, ordenar por consumo de CPU ou memória e pausar a atualização da lista.
+- **Aplicativos** lista os programas reconhecidos pelo WinGet. Busque por nome ou identificador, selecione os itens e revise a operação antes de atualizar ou desinstalar. As contagens incluem os selecionados que ficaram fora do filtro.
+- **Limpeza** mostra quanto espaço os temporários e caches ocupam. Marque as categorias que deseja limpar, confira a estimativa e confirme. Também é possível revisar possíveis sobras de aplicativos e movê-las para a Lixeira. Algumas operações exigem permissão de administrador.
+
+## Compilar no Windows
+
+O projeto usa Rust e Tauri, com HTML, CSS e JavaScript na interface. Para compilar, é necessário o Rust 1.95 ou mais recente, o toolchain `stable-x86_64-pc-windows-msvc`, o Visual Studio Build Tools com Desenvolvimento para desktop com C++ e o SDK do Windows e o WebView2 Runtime.
+
+Execute os comandos abaixo no PowerShell, a partir da raiz do repositório.
 
 ~~~powershell
-cargo build --release --locked
+cargo build --manifest-path app/tauri/Cargo.toml --release --locked
+.\app\tauri\target\release\sysmon-tauri-lab.exe --window
 ~~~
 
-## Como usar
+Essa build usa um perfil de desenvolvimento separado do Sysmon instalado. Use `--tray` para iniciá-la diretamente na bandeja.
 
-Abra **Sysmon** pelo menu Iniciar para acessar o painel. Se compilou o projeto, execute no PowerShell:
-
-~~~powershell
-.\target\release\sysmon.exe --window
-~~~
-
-Sem argumentos, `sysmon.exe` inicia na bandeja do Windows, perto do relógio ou entre os ícones ocultos. Fechar o painel pelo **X** mantém o Sysmon em execução na bandeja. Para reabrir o painel, dê um duplo clique no ícone ou escolha **Abrir** no menu de contexto. Para encerrar o aplicativo, escolha **Sair** nesse menu.
+O [guia de desenvolvimento](docs/development.md) explica como editar o CSS, executar as verificações e gerar o instalador.
 
 ## Testes
 
-Na raiz do projeto, execute no PowerShell:
-
 ~~~powershell
-cargo test --locked
+cargo test --manifest-path app/tauri/Cargo.toml --locked --features distribution
 ~~~
 
 ## Relatar um problema
 
-[Relate um problema no GitHub](https://github.com/HenriqueSales1/Sysmon/issues) com as versões do Windows e do Sysmon, os passos para reproduzir e o que aconteceu. Diga também o que você esperava. Para problemas nas métricas de GPU, inclua o modelo da placa e a versão do driver.
+Abra uma [issue no GitHub](https://github.com/HenriqueSales1/Sysmon/issues) com as versões do Sysmon e do Windows, os passos para reproduzir e o resultado esperado. Se o problema estiver nas métricas da GPU, informe também o modelo da placa e a versão do driver.
 
-## Licença e créditos
+Consulte o [changelog](CHANGELOG.md) para ver o histórico de mudanças.
 
-O Sysmon é distribuído sob a [licença MIT](LICENSE). Os avisos de licença dos ícones [Lucide](assets/icons/LICENSE-Lucide.txt) e das fontes [Instrument Sans](assets/fonts/InstrumentSans-OFL.txt) e [Martian Mono](assets/fonts/MartianMono-OFL.txt) acompanham o projeto.
+## Licença
+
+O Sysmon usa a [licença MIT](LICENSE). Os ícones são do [Lucide](assets/icons/LICENSE-Lucide.txt), e as fontes são [Instrument Sans](assets/fonts/InstrumentSans-OFL.txt) e [Martian Mono](assets/fonts/MartianMono-OFL.txt).

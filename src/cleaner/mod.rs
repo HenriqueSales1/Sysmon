@@ -1,5 +1,4 @@
  use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -7,236 +6,25 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use eframe::egui;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-use winreg::RegKey;
 
+mod browser;
+mod catalog;
 mod filesystem;
+mod orphan_names;
+use orphan_names::{installed_names, is_protected_orphan_name};
+mod walk;
 
 pub use filesystem::fmt_bytes;
-use filesystem::{Filter, Stats};
+pub use catalog::{Category, BROWSER_CACHE};
+use browser::close_browsers;
+use catalog::{env_path, Kind};
+use walk::Stats;
+#[cfg(test)]
+use {catalog::Target, walk::Filter};
 use crate::sysutil;
 
-pub const BROWSER_CACHE: &str = "browsers";
-
-const CHROMIUM_PROFILES: &[(&str, &str)] = &[
-    ("chrome.exe", "Google/Chrome/User Data"),
-    ("msedge.exe", "Microsoft/Edge/User Data"),
-    ("brave.exe", "BraveSoftware/Brave-Browser/User Data"),
-];
-
-const FIREFOX_PROFILES: &[(&str, &str)] = &[
-    ("firefox.exe", "Mozilla/Firefox/Profiles"),
-    ("zen.exe", "zen/Profiles"),
-];
-
-const DAY: Duration = Duration::from_secs(86_400);
- const ORPHAN_MIN_IDLE_DAYS: u64 = 180;
+const ORPHAN_MIN_IDLE_DAYS: u64 = 180;
 const ORPHAN_MAX_FILES: u64 = 20_000;
-
-
-#[derive(Clone, Debug)]
-pub struct Target {
-    pub path: PathBuf,
-    pub filter: Filter,
-    pub min_age: Option<Duration>,
-}
-
-#[derive(Clone, Debug)]
-pub enum Kind {
-    Folders(Vec<Target>),
-    RecycleBin,
-}
-
-#[derive(Clone, Debug)]
-pub struct Category {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub desc: &'static str,
-    pub needs_admin: bool,
-    pub default_on: bool,
-    pub kind: Kind,
-}
-
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
-fn target(path: PathBuf, filter: Filter, min_age: Option<Duration>) -> Option<Target> {
-    filesystem::is_safe_root(&path).then_some(Target { path, filter, min_age })
-}
-
-fn push_all(v: &mut Vec<Target>, path: PathBuf, min_age: Option<Duration>) {
-    if let Some(t) = target(path, Filter::All, min_age) {
-        v.push(t);
-    }
-}
-
- fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| filesystem::is_plain_dir(p)).collect())
-        .unwrap_or_default()
-}
-
- fn chromium_cache(user_data: PathBuf, v: &mut Vec<Target>) {
-    for profile in subdirs(&user_data) {
-        let name = profile.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if name == "Default" || name.starts_with("Profile ") {
-            for sub in ["Cache", "Code Cache", "GPUCache"] {
-                push_all(v, profile.join(sub), None);
-            }
-        }
-    }
-}
-
-pub fn categories() -> Vec<Category> {
-    let local = env_path("LOCALAPPDATA");
-    let windir = env_path("SystemRoot");
-    let program_data = env_path("ProgramData");
-    let mut cats = Vec::new();
-
-    let mut t = Vec::new();
-    let temp = std::env::temp_dir();
-    let leaf = temp.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if leaf == "temp" || leaf == "tmp" {
-        push_all(&mut t, temp, Some(DAY));
-    }
-    cats.push(Category {
-        id: "temp_user",
-        name: "Temporários do usuário",
-        desc: "Arquivos da pasta temporária do usuário com mais de 1 dia.",
-        needs_admin: false,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(w) = &windir {
-        push_all(&mut t, w.join("Temp"), Some(DAY));
-    }
-    cats.push(Category {
-        id: "temp_windows",
-        name: "Temporários do Windows",
-        desc: "Pasta Windows\\Temp (arquivos com mais de 1 dia).",
-        needs_admin: true,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(l) = &local {
-        if let Some(x) = target(
-            l.join("Microsoft").join("Windows").join("Explorer"),
-            Filter::NamePrefix(&["thumbcache_", "iconcache_"]),
-            None,
-        ) {
-            t.push(x);
-        }
-    }
-    cats.push(Category {
-        id: "thumbs",
-        name: "Cache de miniaturas e ícones",
-        desc: "O Explorer recria o cache sozinho; arquivos em uso são pulados.",
-        needs_admin: false,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(w) = &windir {
-        push_all(&mut t, w.join("SoftwareDistribution").join("Download"), None);
-    }
-    cats.push(Category {
-        id: "winupdate",
-        name: "Cache do Windows Update",
-        desc: "Pacotes já baixados de atualizações (SoftwareDistribution\\Download).",
-        needs_admin: true,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    cats.push(Category {
-        id: "recycle",
-        name: "Lixeira",
-        desc: "Esvazia a Lixeira de todas as unidades. Não dá para desfazer.",
-        needs_admin: false,
-        default_on: false,
-        kind: Kind::RecycleBin,
-    });
-
-    let mut t = Vec::new();
-    if let Some(l) = &local {
-        for &(_, user_data) in CHROMIUM_PROFILES {
-            chromium_cache(l.join(user_data), &mut t);
-        }
-        for &(_, profiles) in FIREFOX_PROFILES {
-            for profile in subdirs(&l.join(profiles)) {
-                push_all(&mut t, profile.join("cache2"), None);
-            }
-        }
-    }
-    cats.push(Category {
-        id: BROWSER_CACHE,
-        name: "Cache dos navegadores",
-        desc: "O cache só é limpo após confirmar que os navegadores compatíveis foram fechados.",
-        needs_admin: false,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(l) = &local {
-        for sub in ["ReportArchive", "ReportQueue", "Temp"] {
-            push_all(&mut t, l.join("Microsoft").join("Windows").join("WER").join(sub), None);
-        }
-        push_all(&mut t, l.join("CrashDumps"), None);
-    }
-    cats.push(Category {
-        id: "wer_user",
-        name: "Relatórios de erro e despejos (usuário)",
-        desc: "Relatórios do Windows Error Reporting e CrashDumps do usuário.",
-        needs_admin: false,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(p) = &program_data {
-        for sub in ["ReportArchive", "ReportQueue", "Temp"] {
-            push_all(&mut t, p.join("Microsoft").join("Windows").join("WER").join(sub), None);
-        }
-    }
-    if let Some(w) = &windir {
-        push_all(&mut t, w.join("Minidump"), None);
-    }
-    cats.push(Category {
-        id: "wer_system",
-        name: "Relatórios de erro e despejos (sistema)",
-        desc: "Relatórios do sistema e minidumps de travamentos (Windows\\Minidump).",
-        needs_admin: true,
-        default_on: true,
-        kind: Kind::Folders(t),
-    });
-
-    let mut t = Vec::new();
-    if let Some(l) = &local {
-        push_all(&mut t, l.join("D3DSCache"), None);
-        push_all(&mut t, l.join("NVIDIA").join("DXCache"), None);
-        push_all(&mut t, l.join("NVIDIA").join("GLCache"), None);
-        push_all(&mut t, l.join("AMD").join("DxCache"), None);
-    }
-    cats.push(Category {
-        id: "shaders",
-        name: "Cache de shaders (jogos)",
-        desc: "Opcional: os jogos podem ficar mais lentos na primeira abertura enquanto recriam o cache.",
-        needs_admin: false,
-        default_on: false,
-        kind: Kind::Folders(t),
-    });
-
-    cats
-}
-
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Status {
@@ -301,61 +89,18 @@ fn finish(h: &CleanerHandle, ctx: &egui::Context) {
 
 
 fn scan_category(cat: &Category) -> CatResult {
-    match &cat.kind {
-        Kind::Folders(targets) => {
-            let mut st = Stats::default();
-            for t in targets {
-                filesystem::sweep(&t.path, &t.filter, t.min_age, false, &mut st);
-            }
-            CatResult { bytes: st.bytes, files: st.files }
-        }
-        Kind::RecycleBin => {
-            let (bytes, items) = sysutil::recycle_bin_info();
-            CatResult { bytes, files: items }
-        }
-    }
+    let stats = catalog::estimate(cat).unwrap_or_default();
+    CatResult { bytes: stats.bytes, files: stats.files }
 }
 
- fn installed_names() -> Vec<String> {
-    let mut out = Vec::new();
-    let uninstall = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    let uninstall32 = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
-    for (hive, path) in [
-        (HKEY_LOCAL_MACHINE, uninstall),
-        (HKEY_LOCAL_MACHINE, uninstall32),
-        (HKEY_CURRENT_USER, uninstall),
-    ] {
-        let Ok(key) = RegKey::predef(hive).open_subkey(path) else { continue };
-        for sub in key.enum_keys().flatten() {
-            let Ok(k) = key.open_subkey(&sub) else { continue };
-            for field in ["DisplayName", "Publisher"] {
-                if let Ok(v) = k.get_value::<String, _>(field) {
-                    out.push(filesystem::norm(&v));
-                }
-            }
-            if let Ok(loc) = k.get_value::<String, _>("InstallLocation") {
-                if let Some(n) = Path::new(loc.trim_end_matches('\\')).file_name() {
-                    out.push(filesystem::norm(&n.to_string_lossy()));
-                }
-            }
-        }
-    }
-    out.retain(|s| s.len() >= 3);
-    out.sort();
-    out.dedup();
-    out
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| walk::is_plain_dir(p)).collect())
+        .unwrap_or_default()
 }
 
- const NEVER_SUGGEST: &[&str] = &[
-    "microsoft", "packages", "programs", "temp", "windowsapps", "virtualstore",
-    "connecteddevicesplatform", "publishers", "comms", "d3dscache", "crashdumps",
-    "tempstate", "placeholdertilelogofolder", "diagnostics", "peernetworking",
-    "elevateddiagnostics", "apps", "history",
-];
-
-fn is_protected_orphan_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    name.starts_with('.') || NEVER_SUGGEST.contains(&lower.as_str())
+pub fn categories() -> Vec<Category> {
+    catalog::discover().0
 }
 
 fn orphan_roots() -> Vec<PathBuf> {
@@ -363,7 +108,7 @@ fn orphan_roots() -> Vec<PathBuf> {
 }
 
 fn scan_orphans() -> Vec<Orphan> {
-    let installed = installed_names();
+    let Ok(installed) = installed_names() else { return Vec::new(); };
     let mut out = Vec::new();
     for root in orphan_roots() {
         for dir in subdirs(&root) {
@@ -436,7 +181,7 @@ fn clean_category(cat: &Category) -> Stats {
             st
         }
         Kind::RecycleBin => {
-            let (bytes, items) = sysutil::recycle_bin_info();
+            let (bytes, items) = sysutil::recycle_bin_info().unwrap_or_default();
             if sysutil::empty_recycle_bin() {
                 Stats { bytes, files: items, skipped: 0 }
             } else {
@@ -444,56 +189,6 @@ fn clean_category(cat: &Category) -> Stats {
             }
         }
     }
-}
-
-fn supported_browser(name: &OsStr) -> bool {
-    CHROMIUM_PROFILES
-        .iter()
-        .chain(FIREFOX_PROFILES)
-        .any(|&(executable, _)| name.eq_ignore_ascii_case(OsStr::new(executable)))
-}
-
-fn close_browsers() -> bool {
-    let refresh = ProcessRefreshKind::nothing().with_user(UpdateKind::OnlyIfNotSet);
-    let mut system = System::new();
-    if system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh) == 0 {
-        return false;
-    }
-    let current = Pid::from_u32(std::process::id());
-    let Some(user) = system.process(current).and_then(|p| p.user_id()).cloned() else {
-        return false;
-    };
-    for process in system.processes().values().filter(|p| supported_browser(p.name())) {
-        if process.user_id() == Some(&user) {
-            use windows_sys::Win32::Foundation::CloseHandle;
-            use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-            unsafe {
-                let handle = OpenProcess(PROCESS_TERMINATE, 0, process.pid().as_u32());
-                if !handle.is_null() {
-                    TerminateProcess(handle, 1);
-                    CloseHandle(handle);
-                }
-            }
-        }
-    }
-
-    let mut previously_clear = false;
-    for _ in 0..20 {
-        if system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh) == 0
-            || system.process(current).is_none()
-        {
-            return false;
-        }
-        let clear = !system.processes().values().any(|p| {
-            supported_browser(p.name()) && p.user_id().is_none_or(|owner| owner == &user)
-        });
-        if clear && previously_clear {
-            return true;
-        }
-        previously_clear = clear;
-        thread::sleep(Duration::from_millis(100));
-    }
-    false
 }
 
 fn clean_selected(
@@ -586,10 +281,10 @@ fn recycle_orphan(path: &Path) -> bool {
     let Some(parent) = path.parent().filter(|_| is_orphan_candidate(path)) else {
         return false;
     };
-    let Ok(_parents) = filesystem::lock_directory_path(parent) else {
+    let Ok(_parents) = walk::lock_directory_path(parent) else {
         return false;
     };
-    filesystem::is_plain_dir(path) && sysutil::move_to_recycle_bin(path)
+    walk::is_plain_dir(path) && sysutil::move_to_recycle_bin(path)
 }
 
 pub fn trash_orphans(h: &CleanerHandle, ctx: &egui::Context, paths: Vec<PathBuf>) {

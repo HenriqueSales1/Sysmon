@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Sysmon · Laboratório Tauri</title>
+    <link rel="stylesheet" href="utilities.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="processos.js"></script>
+    <script defer src="app.js"></script>
+    <script defer src="desempenho.js"></script>
+    <script defer src="aplicativos.js"></script>
+    <script defer src="limpeza.js"></script>
+    <script defer src="versao.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <img src="sysmon.png" alt="" /><strong>Sysmon</strong>
+      </div>
+      <nav aria-label="Páginas">
+        <button
+          id="performance"
+          aria-current="page"
+          aria-label="Desempenho"
+          title="Desempenho"
+        >
+          <img src="activity.svg" alt="" /><span>Desempenho</span>
+        </button>
+        <button id="processes" aria-label="Processos" title="Processos">
+          <img src="list.svg" alt=""><span>Processos</span>
+        </button>
+        <button id="packages" aria-label="Aplicativos" title="Aplicativos">
+          <img src="package-search.svg" alt="" /><span>Aplicativos</span>
+        </button>
+        <button id="cleanup" aria-label="Limpeza" title="Limpeza">
+          <img src="trash.svg" alt=""><span>Limpeza</span>
+        </button>
+      </nav>
+      <button
+        id="collapse"
+        aria-label="Recolher barra lateral"
+        title="Recolher barra lateral"
+        aria-expanded="true"
+      >
+        <img src="panel-left-close.svg" alt="" /><span>Recolher</span>
+      </button>
+      <footer class="release-footer" aria-label="Versão do Sysmon">
+        <div class="release-version"><span>Sysmon</span><output id="release-version">—</output></div>
+        <button id="release-check" type="button" aria-label="Verificar versão" title="Verificar versão" disabled>
+          <img src="refresh-cw.svg" alt=""><span>Verificar versão</span>
+        </button>
+        <div class="release-result">
+          <p id="release-status" role="status">Consultando GitHub…</p>
+          <button id="release-download" type="button" aria-label="Baixar nova versão" title="Baixar nova versão" hidden>
+            <img src="download.svg" alt=""><span>Baixar nova versão</span>
+          </button>
+        </div>
+      </footer>
+    </aside>
+    <main>
+      <header class="flex items-center justify-between">
+        <h1>Desempenho</h1>
+        <span id="period">Histórico de −59 s a agora</span>
+        <button id="theme" aria-label="Alternar tema" title="Alternar tema">
+          <img src="sun.svg" alt="" />
+        </button>
+      </header>
+      <section id="hardware" aria-label="Consumo de hardware">
+        <article id="cpu" role="group" aria-label="Desempenho da CPU">
+          <div class="metric">
+            <h2><img src="cpu.svg" alt="">CPU</h2>
+            <button id="cores-view" aria-label="Mostrar núcleos da CPU" disabled>Núcleos</button>
+            <div class="value"><output id="usage" aria-live="off">—</output><small>%</small></div>
+          </div>
+          <p class="subtitle" id="model">Aguardando o processador…</p>
+          <figure id="cpu-chart" aria-label="Uso total de CPU"></figure>
+          <div id="core-grid" role="group" hidden aria-label="Uso por processador lógico"></div>
+          <dl>
+            <div><dt>Físicos / lógicos</dt><dd id="cores">—</dd></div>
+            <div><dt>Frequência</dt><dd id="frequency">—</dd></div>
+            <div><dt>Pico</dt><dd id="peak">—</dd></div>
+            <div class="extra"><dt>Tempo ativo</dt><dd id="uptime">—</dd></div>
+          </dl>
+          <button class="drill" id="cpu-processes">Ver processos por CPU<img src="chevron-right.svg" alt=""></button>
+        </article>
+        <article id="gpu" aria-label="Desempenho da GPU">
+          <div class="metric">
+            <h2><img src="gpu.svg" alt="">GPU</h2>
+            <div class="value"><output id="gpu-usage" aria-live="off">—</output><small>%</small></div>
+          </div>
+          <div class="subtitle">
+            <select id="gpu-select" aria-label="Placa de vídeo" hidden></select>
+            <span id="gpu-name">Aguardando a GPU…</span>
+          </div>
+          <figure id="gpu-chart" aria-label="Uso da GPU"></figure>
+          <dl>
+            <div><dt>Dedicada</dt><dd id="dedicated">—</dd></div>
+            <div><dt>Compartilhada</dt><dd id="shared">—</dd></div>
+            <div><dt>Temperatura</dt><dd id="temperature">—</dd></div>
+          </dl>
+        </article>
+        <article id="memory" aria-label="Desempenho da memória">
+          <div class="metric">
+            <h2><img src="memory-stick.svg" alt="">Memória</h2>
+            <div class="value"><output id="memory-usage" aria-live="off">—</output><small>%</small></div>
+          </div>
+          <p class="subtitle" id="memory-summary">Aguardando a memória…</p>
+          <figure id="memory-chart" aria-label="Uso de memória física"></figure>
+          <dl>
+            <div><dt>Disponível</dt><dd id="available">—</dd></div>
+            <div><dt>Pico</dt><dd id="memory-peak">—</dd></div>
+            <div><dt>Total</dt><dd id="total">—</dd></div>
+          </dl>
+          <button class="drill" id="memory-processes">Ver processos por memória<img src="chevron-right.svg" alt=""></button>
+        </article>
+        <article id="disks" aria-label="Atividade dos discos">
+          <div class="metric">
+            <h2><img src="hard-drive.svg" alt="">Discos</h2>
+            <select id="disk-select" aria-label="Disco físico" hidden></select>
+            <span id="disk-name">Todos os discos</span>
+          </div>
+          <div class="subtitle rates">
+            <span>Leitura <b id="read">—</b></span>
+            <span>Gravação <b id="write">—</b></span>
+          </div>
+          <figure id="disk-chart" aria-label="Leitura e gravação em MB/s"></figure>
+          <div id="volumes" role="group" aria-label="Ocupação dos volumes"></div>
+        </article>
+      </section>
+      <template id="chart">
+        <div class="plot">
+          <svg viewBox="0 0 590 100" preserveAspectRatio="none" aria-hidden="true">
+            <polygon></polygon>
+            <polyline></polyline>
+          </svg>
+          <span class="limit"></span>
+          <span class="cursor" hidden></span>
+          <span class="sample" hidden></span>
+        </div>
+        <p hidden></p>
+      </template>
+      <section id="process-page" hidden aria-label="Processos em execução">
+        <div class="process-tools">
+          <label class="search">Buscar processos
+            <input type="search" id="process-query" placeholder="Filtrar por nome">
+          </label>
+          <span id="process-total"></span>
+          <button id="process-pause" disabled>Pausar lista</button>
+        </div>
+        <details id="process-leaders">
+          <summary>Maiores consumidores de CPU e memória</summary>
+          <div class="leader-columns">
+            <div><h2>Maiores em CPU</h2><ol id="cpu-leaders"></ol></div>
+            <div><h2>Maiores em memória</h2><ol id="memory-leaders"></ol></div>
+          </div>
+        </details>
+        <div id="process-scroll" class="scroll" role="region" aria-label="Lista de processos" tabindex="0">
+          <table id="process-table">
+            <thead><tr>
+              <th scope="col"><button data-sort="name">Nome</button></th>
+              <th scope="col"><button data-sort="cpu">CPU</button></th>
+              <th scope="col"><button data-sort="memory">Memória</button></th>
+              <th scope="col"><button data-sort="count">Instâncias</button></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+          <p id="process-status" role="status"></p>
+          <button id="process-clear" hidden>Limpar busca</button>
+        </div>
+      </section>
+      <section id="apps" hidden aria-label="Inventário do WinGet">
+        <label class="search"
+          >Buscar aplicativos<input
+            type="search"
+            id="search"
+            placeholder="Buscar por nome ou identificador"
+        /></label>
+        <div class="filters flex items-center">
+          <button id="all" aria-pressed="true">Todos</button
+          ><button id="updates" aria-pressed="false">Com atualização</button>
+          <label class="package-view-option">
+            <input type="checkbox" id="package-details" aria-controls="package-table">
+            Mostrar detalhes técnicos
+          </label>
+          <button id="reload">Recarregar lista</button>
+        </div>
+        <div id="selection" class="flex flex-wrap items-center" hidden>
+          <span id="count" role="status"></span>
+          <button id="upgrade">Atualizar</button>
+          <button id="remove">Desinstalar…</button>
+          <button id="clear">Desmarcar todos</button>
+        </div>
+        <div class="scroll" role="region" aria-label="Aplicativos instalados" tabindex="0">
+          <table id="package-table">
+            <thead>
+              <tr>
+                <th scope="col">
+                  <label class="bulk-select" title="Selecionar ou desmarcar todos os aplicativos elegíveis deste filtro">
+                    <input type="checkbox" id="select-filtered" aria-label="Selecionar todos os aplicativos elegíveis deste filtro" disabled>
+                    Todos
+                  </label>
+                </th>
+                <th scope="col">Aplicativo</th>
+                <th scope="col">Instalado</th>
+                <th scope="col">Disponível</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p id="empty" hidden>Nenhum aplicativo corresponde a este filtro.</p>
+        </div>
+        <p id="feedback" role="status"></p>
+        <details id="results" hidden><summary>Resultado da operação</summary><ul></ul></details>
+        <dialog id="confirmation" aria-labelledby="confirm-title">
+          <h2 id="confirm-title">Revisar seleção</h2>
+          <p id="confirm-copy"></p>
+          <ul id="targets"></ul>
+          <form method="dialog" class="flex justify-end">
+            <button value="cancel" autofocus>Cancelar</button>
+            <button id="confirm-action" value="apply">Confirmar</button>
+          </form>
+        </dialog>
+      </section>
+      <section id="cleanup-page" hidden aria-labelledby="cleanup-title">
+        <div class="cleanup-head">
+          <h2 id="cleanup-title">Espaço por categoria</h2>
+          <div role="status"><span id="cleanup-status"></span>
+            <button type="button" id="cleanup-history" hidden>Ver relatório</button>
+          </div>
+          <div class="cleanup-actions">
+            <button id="cleanup-start" type="button">Analisar arquivos</button>
+            <details class="cleanup-secondary">
+              <summary>Outras ações<img src="chevron-down.svg" alt=""></summary>
+              <div>
+                <button id="cleanup-system" type="button" hidden title="Pedir permissão de administrador para medir temporários do Windows, cache de atualizações e relatórios do sistema">Analisar arquivos do Windows…</button>
+                <button id="cleanup-orphans" type="button">Revisar pastas de aplicativos</button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div id="cleanup-results" hidden>
+          <div class="cleanup-summary">
+            <figure id="cleanup-chart" aria-label="Distribuição do espaço encontrado">
+              <svg viewBox="0 0 200 200" aria-hidden="true"></svg>
+              <figcaption>
+                <output id="cleanup-size" aria-live="off">—</output>
+                Encontrado
+              </figcaption>
+            </figure>
+            <div class="cleanup-estimate">
+              <div role="status" aria-atomic="true">
+                <span>Espaço selecionado</span>
+                <strong id="cleanup-selected">0 B</strong>
+              </div>
+              <button id="cleanup-review" type="button" aria-describedby="cleanup-selected cleanup-count cleanup-cache-note" disabled>Revisar limpeza</button>
+              <span id="cleanup-count">Nenhuma categoria selecionada</span>
+              <small id="cleanup-cache-note" hidden></small>
+            </div>
+          </div>
+          <div class="scroll" tabindex="0" aria-label="Estimativas por categoria" role="region" id="cleanup-list">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col"><label><input type="checkbox" id="cleanup-all" aria-label="Selecionar todas as categorias com espaço medido">Categoria</label></th>
+                  <th scope="col">Tamanho</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="cleanup-tip" role="tooltip" hidden>
+            <strong></strong>
+            <span></span>
+          </div>
+        </div>
+        <dialog id="cleanup-confirm" aria-labelledby="cleanup-question" aria-describedby="cleanup-warning">
+          <h2 id="cleanup-question">Revisar limpeza</h2>
+          <p id="cleanup-warning">A exclusão é permanente. Confira as categorias antes de continuar.</p>
+          <ul id="cleanup-targets"></ul>
+          <p id="cleanup-bin" hidden>A Lixeira será esvaziada em todas as unidades.</p>
+          <label id="cleanup-browser" hidden>
+            <input id="cleanup-consent" type="checkbox">
+            <span>Fechar os navegadores da minha conta e limpar o cache.
+              <small>O fechamento forçado pode descartar trabalho não salvo. Deixe desmarcado para preservar o cache.</small>
+            </span>
+          </label>
+          <form method="dialog" class="flex justify-end">
+            <button value="cancel" autofocus>Cancelar</button>
+            <button id="cleanup-erase" value="erase">Apagar arquivos</button>
+          </form>
+        </dialog>
+        <dialog id="cleanup-report" aria-labelledby="cleanup-report-title">
+          <h2 id="cleanup-report-title">Relatório de limpeza</h2>
+          <p id="cleanup-total"></p>
+          <ul id="cleanup-outcomes"></ul>
+          <p class="cleanup-footnote">O total soma o tamanho dos itens com remoção confirmada. O espaço livre no disco pode variar.</p>
+          <form method="dialog" class="flex justify-end">
+            <button autofocus>Fechar</button>
+          </form>
+        </dialog>
+        <dialog id="orphan-dialog" aria-labelledby="orphan-title">
+          <h2 id="orphan-title">Pastas de aplicativos para revisão</h2>
+          <p id="orphan-intro">Revise pastas sem correspondência no registro que estão vazias ou sem alterações há pelo menos 180 dias. Elas ainda podem conter dados importantes.</p>
+          <div id="orphan-status" role="status"></div>
+          <div id="orphan-scroll" class="scroll" tabindex="0" aria-label="Pastas e resultados" role="region">
+            <h3 id="orphan-report-title" hidden>Resultado da movimentação</h3>
+            <ul id="orphan-report" hidden></ul>
+            <h3 id="orphan-remaining" hidden>Pastas para revisão</h3>
+            <ul id="orphan-list"></ul>
+          </div>
+          <div class="orphan-footer">
+            <button id="orphan-back" type="button" hidden>Voltar</button>
+            <button id="orphan-scan" type="button">Procurar pastas</button>
+            <button id="orphan-review" type="button" disabled>Revisar seleção</button>
+            <button id="orphan-move" type="button" hidden>Mover para a Lixeira</button>
+            <button id="orphan-close" type="button" autofocus>Fechar</button>
+          </div>
+        </dialog>
+      </section>
+    </main>
+  </body>
+</html>

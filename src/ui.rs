@@ -233,6 +233,7 @@ impl SysmonApp {
 
 impl eframe::App for SysmonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let first_frame = self.styled_for.is_none();
         let ctx = ui.ctx().clone();
 
         if self.theme_applied != Some(self.theme_choice) {
@@ -277,6 +278,9 @@ impl eframe::App for SysmonApp {
         }
 
         self.persist_prefs(&ctx, now);
+        if first_frame {
+            crate::diagnostics::startup("painel", "primeiro quadro construído");
+        }
     }
 }
 
@@ -1396,19 +1400,21 @@ impl SysmonApp {
     fn updates_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use egui_extras::{Column, TableBuilder};
 
-        let (mut status, packages, error, checked, current, report) = {
+        let (mut status, packages, error, inventory, current, report) = {
             let state = self.winget.lock().unwrap_or_else(|e| e.into_inner());
-            (state.status, state.packages.clone(), state.error.clone(), state.checked,
+            (state.status, state.packages.clone(), state.error.clone(), state.inventory,
              state.current.clone(), state.report.clone())
         };
-        if !checked && status == Status::Idle {
+        if inventory == winget::InventoryStatus::NotRequested && status == Status::Idle {
             winget::check(&self.winget, ctx);
             status = Status::Checking;
         }
         let busy = status != Status::Idle;
         let available = packages.iter().filter(|package| package.updatable()).count();
         let allowed = winget::uninstallable(&packages);
-        let enabled = !busy && !self.confirm_uninstall;
+        let can_reload = !busy && !self.confirm_uninstall;
+        let known = inventory == winget::InventoryStatus::Available;
+        let enabled = can_reload && known;
 
         page(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1416,7 +1422,8 @@ impl SysmonApp {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.updates_only, false, "Todos os instalados");
-                ui.selectable_value(&mut self.updates_only, true, format!("Com atualização ({available})"));
+                let filter = if known && !busy { format!("Com atualização ({available})") } else { "Com atualização".into() };
+                ui.selectable_value(&mut self.updates_only, true, filter);
             });
             let query = self.package_search.trim().to_lowercase();
             let visible: Vec<_> = packages.iter().filter(|package| {
@@ -1426,7 +1433,7 @@ impl SysmonApp {
             }).collect();
 
             ui.horizontal_wrapped(|ui| {
-                if secondary_button(ui, "Recarregar lista", enabled).clicked() {
+                if secondary_button(ui, "Recarregar lista", can_reload).clicked() {
                     self.selected_packages.clear();
                     winget::check(&self.winget, ctx);
                 }
@@ -1469,11 +1476,16 @@ impl SysmonApp {
             ui.add_space(8.0);
 
             if let Some(error) = &error {
-                banner(ui, |ui| { ui.label(error); });
+                banner(ui, |ui| {
+                    if inventory == winget::InventoryStatus::Unavailable {
+                        ui.strong("Inventário indisponível");
+                    }
+                    ui.label(error);
+                });
                 ui.add_space(8.0);
             }
             if let Some(report) = &report {
-                if show_upgrade_report(ui, &current, report, enabled) {
+                if show_upgrade_report(ui, &current, report, can_reload) {
                     self.selected_packages.clear();
                     winget::check(&self.winget, ctx);
                 }
@@ -2017,6 +2029,30 @@ mod tests {
     }
 
     #[test]
+    fn package_filter_only_reports_zero_for_a_known_inventory() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut app = SysmonApp::new(Default::default(), None, None);
+        for (status, inventory, message, count) in [
+            (Status::Checking, winget::InventoryStatus::NotRequested, "Consultando os aplicativos instalados…", false),
+            (Status::Idle, winget::InventoryStatus::Unavailable, "Inventário indisponível", false),
+            (Status::Idle, winget::InventoryStatus::Available, "O WinGet não encontrou aplicativos instalados.", true),
+        ] {
+            {
+                let mut state = app.winget.lock().unwrap();
+                state.status = status;
+                state.inventory = inventory;
+                state.error = (inventory == winget::InventoryStatus::Unavailable).then(|| "Falha de teste".into());
+            }
+            let mut output = ctx.run_ui(Default::default(), |ui| app.updates_tab(ui, &ctx));
+            output.textures_delta.clear();
+            assert!(has_fitted_text(&output, message), "{message}");
+            assert_eq!(has_fitted_text(&output, "Com atualização (0)"), count);
+            assert!(has_fitted_text(&output, "Recarregar lista"));
+        }
+    }
+
+    #[test]
     fn package_and_disk_controls_fit_in_dark_and_light() {
         for theme in [Theme::Dark, Theme::Light] {
             for size in [design::MIN_WINDOW, [1440.0, 900.0]] {
@@ -2035,7 +2071,7 @@ mod tests {
                 let mut tab = Tab::Updates;
                 {
                     let mut state = app.winget.lock().unwrap();
-                    state.checked = true;
+                    state.inventory = winget::InventoryStatus::Available;
                     state.packages.push(winget::Package {
                         name: "Aplicativo de teste".into(),
                         id: "Vendor.App".into(),

@@ -1,18 +1,28 @@
 # Changelog
 
-## v0.1.3
+## v0.2.0
 
 ### Novidades
 
-- [NOVO] A aba **Atualizações** passou a se chamar **Aplicativos**. O Gerenciador de pacotes lista os aplicativos instalados que o WinGet reconhece, permite buscar por nome ou ID e filtrar os que têm atualização disponível.
-- [NOVO] É possível selecionar vários aplicativos para desinstalar. Antes de confirmar, você pode revisar todos os nomes, inclusive os que ficaram fora do filtro. Ao final, o relatório indica o resultado de cada remoção.
-- [NOVO] Em **Desempenho**, você pode alternar entre **Todos os discos** e cada disco físico. Cada disco tem histórico próprio, com linha contínua para leitura e tracejada para gravação. Os gráficos também indicam o período exibido.
-- [NOVO] Em **Processos**, os rankings de CPU e memória ficam recolhidos até você abri-los, deixando mais espaço para a tabela. Tanto em **Processos** quanto em **Aplicativos**, **Limpar busca** devolve o foco ao campo.
-- [NOVO] Em **Limpeza**, as categorias que exigem permissão de administrador ficam agrupadas junto ao botão **Reabrir como administrador**.
-- [NOVO] A interface passou a expor ao Windows os nomes das abas, os campos de busca e os dados de cada processo para uso por tecnologias assistivas.
+- [NOVO] Migração da interface para Tauri e WebView2, utilizando CSS e Tailwind.
+- [NOVO] Reformulação visual das quatro abas, com tipografia, espaçamentos, animações e temas aprimorados.
+- [NOVO] Gráficos interativos de CPU, GPU, memória e discos, com consulta de valores históricos.
+- [NOVO] Gráfico de setores na aba Limpeza, exibindo a distribuição do espaço ocupado por categoria.
+- [NOVO] Estimativa dinâmica do espaço selecionado para limpeza, revisão antes da exclusão e relatório das remoções confirmadas.
+- [NOVO] Revisão de possíveis pastas residuais de aplicativos, com opção de movê-las para a Lixeira.
+- [NOVO] Seleção em lote de aplicativos, com contagem individual para atualização e desinstalação.
+- [NOVO] Exibição opcional de detalhes técnicos e identificação de pacotes homônimos.
+- [NOVO] Solicitação de permissões administrativas conforme a necessidade da operação.
+- [NOVO] Integração do WebView2 Runtime ao instalador, que mantém as preferências existentes.
 
 ### Correções
 
-- [CORRIGIDO] Ao abrir o Sysmon pelos atalhos da Área de Trabalho ou do menu Iniciar, fechar a janela pelo **X** mantém o aplicativo na bandeja. Um duplo clique no ícone reabre o painel.
-- [CORRIGIDO] O botão **Baixar nova versão** voltou a abrir a página de releases do GitHub no navegador padrão, com a barra lateral expandida ou recolhida.
-- [CORRIGIDO] A rolagem da tabela de processos agora acompanha a altura real das linhas. Nomes longos aparecem com reticências e podem ser lidos por inteiro ao passar o ponteiro.
+- [CORRIGIDO] Reformulação do gerenciamento da janela e da bandeja do sistema.
+- [CORRIGIDO] Melhor tratamento de falhas na leitura do inventário do WinGet.
+- [CORRIGIDO] Validação dos arquivos selecionados antes da exclusão.
+- [CORRIGIDO] Preservação do cache quando o encerramento dos navegadores não for autorizado ou confirmado. A estimativa informa quanto espaço depende dessa autorização.
+- [CORRIGIDO] Renderização de setores pequenos no gráfico de limpeza.
+- [CORRIGIDO] Deslocamento do conteúdo ao expandir o menu de ações complementares. A categoria bloqueada informa onde solicitar a permissão de administrador.
+- [CORRIGIDO] Ambiguidade na seleção de aplicativos durante operações em lote, inclusive quando há itens selecionados fora do filtro.
+- [CORRIGIDO] Inconsistências de alinhamento, contraste, dimensionamento e navegação por teclado.
+- [CORRIGIDO] Liberação dos recursos do WebView2 ao fechar o painel.

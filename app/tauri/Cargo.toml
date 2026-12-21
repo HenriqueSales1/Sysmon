@@ -1,0 +1,31 @@
+[package]
+name = "sysmon-tauri-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+distribution = []
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "custom-protocol"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.33"
+winreg = "0.56"
+nvml-wrapper = "0.10"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_IO", "Win32_System_Pipes", "Win32_Storage_Packaging_Appx", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Wdk_Graphics_Direct3D"] }
+windows = { version = "0.57", features = ["Win32_Graphics_Dxgi", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
+[dev-dependencies]
+junction = "1"
+
+[build-dependencies]
+tauri-build = "2"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true

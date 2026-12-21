@@ -1,0 +1,19 @@
+{
+  "productName": "Sysmon Laboratório",
+  "version": "0.1.0",
+  "identifier": "com.henriquesales.sysmon.lab",
+  "build": {
+    "frontendDist": "dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../assets/sysmon.ico"]
+  }
+}

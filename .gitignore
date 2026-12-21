@@ -1,6 +1,10 @@
 /target/
+/local/
+/.impeccable/
 **/*.rs.bk
 *.pdb
+**/__pycache__/
+*.pyc
 
 /installer/Output/
 /installer/output/
