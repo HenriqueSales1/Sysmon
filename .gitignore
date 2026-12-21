@@ -74,6 +74,7 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Auditorias, ferramentas e caches locais
 /local/
+/PRODUCT.md
 /.impeccable/
 /.cache/
 **/__pycache__/
